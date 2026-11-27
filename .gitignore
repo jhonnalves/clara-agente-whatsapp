@@ -1,0 +1,22 @@
+# Segredos — NUNCA versionar (chaves de API, senhas)
+.env
+.env.*
+!.env.example
+
+# Dados locais e backups (podem conter conversas de leads reais)
+*.sqlite
+*.sqlite-*
+*.dump
+backups/
+dados/
+exports/*.raw.json
+
+# Logs e temporários
+*.log
+tmp/
+.DS_Store
+Thumbs.db
+
+# Editores
+.vscode/
+.idea/
