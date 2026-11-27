@@ -1,0 +1,67 @@
+# Stack do agente: n8n + Postgres do agente.
+# Rodar DE DENTRO DO WSL, a partir da raiz do repo:
+#   docker compose --env-file .env -f docker/docker-compose.yml -p agente-imobiliaria up -d
+#
+# A Evolution API NÃO está aqui: ela tem o próprio compose e fica independente.
+
+name: agente-imobiliaria
+
+services:
+  n8n:
+    # Mesma versão do n8n antigo (2.32.6): reaproveitamos o banco dele sem migração.
+    image: n8nio/n8n:2.32.6
+    container_name: agente_n8n
+    restart: unless-stopped
+    ports:
+      # Só em 127.0.0.1: acessível no seu PC (localhost:5678), não na rede local/Wi-Fi.
+      # A Evolution chega aqui por host.docker.internal:5678 (o Docker Desktop encaminha).
+      - "127.0.0.1:5678:5678"
+    env_file:
+      # Variáveis do agente (ALLOWED_NUMBERS, LLM_MODEL...) lidas nos nós via $env.
+      - ../.env
+    environment:
+      # MESMA chave do ~/.n8n/config antigo. Se fosse diferente, o n8n recusaria subir
+      # ("Mismatching encryption keys") e as credenciais salvas não abririam.
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?defina N8N_ENCRYPTION_KEY no .env}
+      # No n8n 2.x o $env vem bloqueado; só libera com o valor exato "false".
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - GENERIC_TIMEZONE=America/Belem
+      - TZ=America/Belem
+      - N8N_SECURE_COOKIE=false            # acesso local por http
+      - N8N_WEBHOOK_URL=http://localhost:5678/
+      # LGPD: execuções (com conteúdo de mensagens) são apagadas após 72h.
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=72
+    extra_hosts:
+      # Garante que host.docker.internal resolve para o Windows (onde a Evolution expõe a 8081).
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Pasta de dados do n8n ANTIGO (workflows, credenciais, community nodes, config).
+      - ${N8N_DATA_DIR:?defina N8N_DATA_DIR no .env}:/home/node/.n8n
+    depends_on:
+      agente_postgres:
+        condition: service_healthy
+
+  agente_postgres:
+    image: postgres:16-alpine
+    container_name: agente_postgres
+    restart: unless-stopped
+    # SEM "ports": o banco só é acessível de dentro da rede Docker deste compose
+    # (o n8n o chama pelo nome "agente_postgres"). Nada de fora alcança.
+    environment:
+      - POSTGRES_DB=${AGENTE_DB_NAME:?}
+      - POSTGRES_USER=${AGENTE_DB_USER:?}
+      - POSTGRES_PASSWORD=${AGENTE_DB_PASSWORD:?}
+      - TZ=America/Belem
+    volumes:
+      - agente_pgdata:/var/lib/postgresql/data
+      # Scripts .sql daqui rodam UMA vez, quando o volume é criado vazio.
+      - ../sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  agente_pgdata:
