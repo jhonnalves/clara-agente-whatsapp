@@ -1,0 +1,386 @@
+{
+  "id": "TFagenteV1Principal",
+  "name": "Agente Terra Firme - v1",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "bbf8e074-78ee-56d3-a047-211ef6cd6484",
+      "name": "Webhook Evolution",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "terra-firme-whatsapp",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "2125deea-a6c4-5f03-8a6a-eea02cec42c6"
+    },
+    {
+      "id": "4b320d23-8591-54e2-a7b7-2af8a4f88d8a",
+      "name": "Teste manual (S1–S9)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "58981ddc-3e6d-549b-a26e-b8fe44f3a6ab",
+      "name": "Payloads de teste",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// PAYLOADS FALSOS para testar o filtro (S1–S9), no formato do webhook\n// MESSAGES_UPSERT da Evolution v2. Só roda quando você clica em \"Execute workflow\".\n// Nenhum nó deste workflow envia nada para o WhatsApp.\nconst eu = String($env.ADMIN_NUMBER || '').replace(/\\D/g, '');\nif (!eu) throw new Error('ADMIN_NUMBER vazio no .env: preciso dele para montar os testes');\nconst semNove = eu.length === 13 ? eu.slice(0, 4) + eu.slice(5) : eu;\nconst run = 'TESTE-' + Date.now();   // ids novos a cada execução\n\nconst msg = (teste, esperado, key) => ({\n  json: {\n    _teste: teste,\n    _esperado: esperado,\n    body: {\n      event: 'messages.upsert',\n      instance: 'principal',\n      data: {\n        key: { fromMe: false, id: `${run}-${teste}`, ...key },\n        pushName: 'Teste',\n        message: { conversation: `mensagem de teste ${teste}` },\n        messageType: 'conversation',\n        messageTimestamp: Math.floor(Date.now() / 1000),\n      },\n    },\n  },\n});\n\nreturn [\n  msg('S0', 'passa',    { remoteJid: `${eu}@s.whatsapp.net` }),                 // controle\n  msg('S1', 'descarta', { remoteJid: '5511900000001@s.whatsapp.net' }),         // não permitido\n  msg('S2', 'descarta', { remoteJid: `${eu}@s.whatsapp.net`, fromMe: true }),   // enviada por nós\n  msg('S3', 'descarta', { remoteJid: '120363000000000001@g.us', participant: `${eu}@s.whatsapp.net` }),\n  msg('S4', 'descarta', { remoteJid: 'status@broadcast', participant: `${eu}@s.whatsapp.net` }),\n  msg('S5', 'descarta', { remoteJid: '123456789012345@lid' }),                  // @lid sem telefone\n  msg('S6', 'passa',    { remoteJid: '123456789012345@lid', remoteJidAlt: `${eu}@s.whatsapp.net` }),\n  msg('S7', 'passa',    { remoteJid: `${semNove}@s.whatsapp.net` }),            // sem o 9º dígito\n  // S9: a MESMA mensagem (mesmo id) entregue duas vezes\n  msg('S9a', 'passa',     { remoteJid: `${eu}@s.whatsapp.net`, id: `${run}-S9` }),\n  msg('S9b', 'duplicada', { remoteJid: `${eu}@s.whatsapp.net`, id: `${run}-S9` }),\n];\n// S8 (lista vazia) é testado rodando o workflow com ALLOWED_NUMBERS vazio.\n"
+      }
+    },
+    {
+      "id": "83bf5825-0136-5052-b309-55c4d7c7cdf5",
+      "name": "Filtro de segurança",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// FILTRO DE SEGURANÇA: primeiro nó depois do webhook.\n// Regra de ouro: na dúvida, DESCARTA (fail closed). Nada de IA, banco ou envio antes daqui.\nconst permitidos = String($env.ALLOWED_NUMBERS || '')\n  .split(',').map(n => n.replace(/\\D/g, '')).filter(Boolean);\n\n// O WhatsApp às vezes identifica celulares BR sem o 9º dígito. Geramos as duas formas.\nfunction variantes(n) {\n  const v = new Set([n]);\n  if (/^55\\d{2}9\\d{8}$/.test(n)) v.add(n.slice(0, 4) + n.slice(5));        // tira o 9\n  if (/^55\\d{2}[6-9]\\d{7}$/.test(n)) v.add(n.slice(0, 4) + '9' + n.slice(4)); // põe o 9\n  return [...v];\n}\n// Forma \"oficial\" do número (com o 9), para o mesmo lead ter sempre a mesma chave.\nfunction canonico(n) {\n  return /^55\\d{2}[6-9]\\d{7}$/.test(n) ? n.slice(0, 4) + '9' + n.slice(4) : n;\n}\nconst permitidosTodos = new Set(permitidos.flatMap(variantes));\n\nconst aprovados = [];\nfor (const item of $input.all()) {\n  const corpo = item.json.body ?? item.json;\n  const key = corpo?.data?.key ?? {};\n  const jid = String(key.remoteJid ?? '');\n\n  if (permitidosTodos.size === 0) continue;               // lista vazia = ninguém passa\n  if (corpo?.event !== 'messages.upsert') continue;       // só mensagens recebidas\n  if (key.fromMe === true) continue;                      // enviada por nós: evita loop\n  if (!key.id) continue;                                  // sem id não dá para deduplicar\n  if (jid.endsWith('@g.us')) continue;                    // grupo\n  if (jid.endsWith('@broadcast')) continue;               // status@broadcast e listas\n  if (jid.endsWith('@newsletter')) continue;              // canais\n\n  // @lid = ID interno do WhatsApp; o telefone real (se vier) está em outro campo\n  let jidTelefone = jid;\n  if (jid.endsWith('@lid')) jidTelefone = String(key.remoteJidAlt || key.senderPn || '');\n  if (!jidTelefone.endsWith('@s.whatsapp.net')) continue; // não achou telefone: descarta\n\n  const numero = jidTelefone.split('@')[0].split(':')[0].replace(/\\D/g, '');\n  if (!variantes(numero).some(v => permitidosTodos.has(v))) continue;\n\n  aprovados.push({ json: { ...corpo, telefone: canonico(numero), _teste: item.json._teste } });\n}\nreturn aprovados;   // vazio = o fluxo para aqui, sem nenhum efeito colateral\n"
+      }
+    },
+    {
+      "id": "7bd8b502-3c15-52c4-ab86-97dcbeaa6feb",
+      "name": "Extrair dados",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e5a80694-5961-5c07-aa57-ad43e87d41a6",
+              "name": "telefone",
+              "value": "={{ $json.telefone }}",
+              "type": "string"
+            },
+            {
+              "id": "d0ceeacb-0a37-5858-a5e3-c035391a3e7b",
+              "name": "message_id",
+              "value": "={{ $json.data.key.id }}",
+              "type": "string"
+            },
+            {
+              "id": "69ba48e0-272f-56be-895a-bb630271aad0",
+              "name": "nome",
+              "value": "={{ $json.data.pushName ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "5156e0ca-7aad-5255-9083-183a4a0fcf7d",
+              "name": "tipo_msg",
+              "value": "={{ $json.data.messageType ?? 'desconhecido' }}",
+              "type": "string"
+            },
+            {
+              "id": "a5eb927a-dced-55c7-81e1-4c5bd2449dc3",
+              "name": "texto",
+              "value": "={{ $json.data.message?.conversation ?? $json.data.message?.extendedTextMessage?.text ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "314f13f3-064e-509d-a50c-5390b64260e7",
+              "name": "recebida_em",
+              "value": "={{ $json.data.messageTimestamp ? DateTime.fromSeconds(Number($json.data.messageTimestamp)).toISO() : $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "3fcfa5aa-2eb9-5f0d-894b-c1ea5eaf79f7",
+              "name": "_teste",
+              "value": "={{ $json._teste ?? '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2e581708-752d-51d1-a32e-fc353894c0d1",
+      "name": "Deduplicação",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Tenta registrar o id. Se já existir, o INSERT não faz nada (ON CONFLICT).\n-- \"nova\" diz se ESTA execução foi a primeira a ver a mensagem.\nWITH ins AS (\n  INSERT INTO mensagens_processadas (message_id)\n  VALUES ($1)\n  ON CONFLICT (message_id) DO NOTHING\n  RETURNING message_id\n)\nSELECT $1::text AS message_id,\n       EXISTS (SELECT 1 FROM ins) AS nova;",
+        "options": {
+          "queryReplacement": "={{ $json.message_id }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      }
+    },
+    {
+      "id": "2e395658-43c6-563f-9066-e19929ef5b3a",
+      "name": "Mensagem nova?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2ebaab7-4025-5eed-a5f6-9bf3efff19e0",
+              "leftValue": "={{ $json.nova }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6f8de636-c921-5e7d-9c8b-ded0290807f0",
+      "name": "Mensagem pronta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        -100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0dc0f5ef-efdf-52d2-a562-df3a91bed1ec",
+              "name": "telefone",
+              "value": "={{ $('Extrair dados').item.json.telefone }}",
+              "type": "string"
+            },
+            {
+              "id": "928b383b-c9df-59e0-9add-6388c44b154b",
+              "name": "message_id",
+              "value": "={{ $('Extrair dados').item.json.message_id }}",
+              "type": "string"
+            },
+            {
+              "id": "5deab1e2-efeb-5d13-8061-54e8049c9277",
+              "name": "nome",
+              "value": "={{ $('Extrair dados').item.json.nome }}",
+              "type": "string"
+            },
+            {
+              "id": "d5627435-9628-51c1-b44f-2bdde0c40465",
+              "name": "tipo_msg",
+              "value": "={{ $('Extrair dados').item.json.tipo_msg }}",
+              "type": "string"
+            },
+            {
+              "id": "c4d11050-2086-501b-abff-30e15f044ac2",
+              "name": "texto",
+              "value": "={{ $('Extrair dados').item.json.texto }}",
+              "type": "string"
+            },
+            {
+              "id": "07350d24-281b-5b3a-8628-d67ba7a95289",
+              "name": "recebida_em",
+              "value": "={{ $('Extrair dados').item.json.recebida_em }}",
+              "type": "string"
+            },
+            {
+              "id": "d8dd46b3-a033-5084-a739-7683f7f9dbd0",
+              "name": "_teste",
+              "value": "={{ $('Extrair dados').item.json._teste }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "74089fb5-d81f-58b7-8ef1-8617f2e7cd91",
+      "name": "Duplicada: ignorar",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        120
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4257c9d5-d27b-55b6-bbd3-bb205cb10b58",
+      "name": "Ferramenta fake: buscar_imoveis",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        -100
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolBuscarImoveis",
+          "mode": "id"
+        },
+        "mode": "each",
+        "options": {}
+      }
+    },
+    {
+      "id": "4ad79a11-72cd-5236-98d7-2ccdb52205f3",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 220,
+        "content": "## Agente Terra Firme - v1 (parte 1)\n**Produção:** Webhook → Filtro → Extrair → Dedupe → Ferramenta fake.\n**Teste:** clique em *Execute workflow*: o nó *Payloads de teste* gera S0–S9 falsos.\nNada aqui envia WhatsApp e nada chama IA.\nExplicação nó a nó: `docs/COMO-FUNCIONA.md`."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Evolution": {
+      "main": [
+        [
+          {
+            "node": "Filtro de segurança",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teste manual (S1–S9)": {
+      "main": [
+        [
+          {
+            "node": "Payloads de teste",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payloads de teste": {
+      "main": [
+        [
+          {
+            "node": "Filtro de segurança",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtro de segurança": {
+      "main": [
+        [
+          {
+            "node": "Extrair dados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair dados": {
+      "main": [
+        [
+          {
+            "node": "Deduplicação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicação": {
+      "main": [
+        [
+          {
+            "node": "Mensagem nova?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensagem nova?": {
+      "main": [
+        [
+          {
+            "node": "Mensagem pronta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicada: ignorar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensagem pronta": {
+      "main": [
+        [
+          {
+            "node": "Ferramenta fake: buscar_imoveis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

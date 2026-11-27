@@ -169,6 +169,11 @@ Workflow: **`TF | Atendimento WhatsApp`**
 - `TF | notificar admin` (usado pelos dois acima)
 - `TF | comandos admin`
 
+> ⚠️ **Regra do n8n 2.x (descoberta na Etapa 2):** sub-workflows só rodam na versão rascunho em
+> execuções **manuais/chat**. Em produção (webhook) elas precisam estar **publicadas**, senão dá
+> *"Workflow is not active and cannot be executed"*. Na integração, as sub-workflows das tools serão
+> publicadas. Isso é seguro: elas não têm gatilho externo. Detalhes em `docs/COMO-FUNCIONA.md`.
+
 **Por que sub-workflows em vez de tudo num fluxo só?** Cada tool fica testável sozinha (você roda com
 dados de exemplo sem precisar do WhatsApp), o fluxo principal fica legível e uma tool pode ser reusada
 depois (ex.: um formulário do site chamando `atualizar_lead`).

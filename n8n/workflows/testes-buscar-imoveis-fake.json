@@ -1,0 +1,105 @@
+{
+  "id": "TFtestesBuscaImoveis",
+  "name": "TF | testes buscar_imoveis (FAKE)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "54da7442-effc-5fe8-901d-e8d8ff2267f1",
+      "name": "Rodar testes",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "02365edb-cc73-5343-be47-8600f494a31f",
+      "name": "Casos de teste",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Casos de teste da ferramenta buscar_imoveis (catálogo FAKE com 2 imóveis).\nconst c = (caso, descricao, esperado, params) => ({ json: { caso, descricao, esperado, ...params } });\nreturn [\n  c('T1', 'sem filtros',                       ['FAKE-0001', 'FAKE-0002'], {}),\n  c('T2', 'compra',                            ['FAKE-0001'], { finalidade: 'compra' }),\n  c('T3', 'aluguel em Belém',                  ['FAKE-0002'], { finalidade: 'aluguel', cidade: 'Belém' }),\n  c('T4', 'compra MCMV até 200 mil, Bragança', ['FAKE-0001'], { finalidade: 'compra', financiamento: 'mcmv', preco_max: 200000, cidade: 'Bragança' }),\n  c('T5', 'compra até 150 mil',                [],            { finalidade: 'compra', preco_max: 150000 }),\n  c('T6', 'temporada',                         [],            { finalidade: 'temporada' }),\n  c('T7', 'cidade sem acento (\"braganca\")',    ['FAKE-0001'], { cidade: 'braganca' }),\n  c('T8', 'aluguel com 3+ quartos',            [],            { finalidade: 'aluguel', quartos_min: 3 }),\n  c('T9', 'aluguel exigindo financiamento',    [],            { finalidade: 'aluguel', financiamento: 'financiamento' }),\n  c('T10', 'finalidade inválida (\"permuta\")',  'erro',        { finalidade: 'permuta' }),\n];\n"
+      }
+    },
+    {
+      "id": "45d0b855-1533-5a67-9e02-d5c3d21a510b",
+      "name": "Chamar buscar_imoveis",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolBuscarImoveis",
+          "mode": "id"
+        },
+        "mode": "each",
+        "options": {}
+      }
+    },
+    {
+      "id": "f46a620f-6267-5be3-ad7d-8bb6bdebb7ad",
+      "name": "Conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Compara o resultado de cada caso com o esperado.\nconst casos = $('Casos de teste').all();\nconst res = $input.all();\nreturn casos.map((c, i) => {\n  const r = res[i]?.json ?? {};\n  const obtido = r.erro ? 'erro' : (r.resultados ?? []).map(x => x.codigo);\n  const ok = JSON.stringify(obtido) === JSON.stringify(c.json.esperado);\n  return { json: {\n    caso: c.json.caso, descricao: c.json.descricao,\n    esperado: JSON.stringify(c.json.esperado), obtido: JSON.stringify(obtido),\n    resultado: ok ? 'PASSOU' : 'FALHOU',\n  } };\n});\n"
+      }
+    }
+  ],
+  "connections": {
+    "Rodar testes": {
+      "main": [
+        [
+          {
+            "node": "Casos de teste",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Casos de teste": {
+      "main": [
+        [
+          {
+            "node": "Chamar buscar_imoveis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar buscar_imoveis": {
+      "main": [
+        [
+          {
+            "node": "Conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
