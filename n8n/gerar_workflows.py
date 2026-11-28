@@ -401,13 +401,32 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-def carregar_prompt():
-    texto = open(os.path.join(RAIZ, "prompts", "sistema-v1.md"), encoding="utf-8").read()
-    corpo = texto.split("=== PROMPT ===", 1)[1].strip()
+PROMPT_VERSAO = "sistema-v2.md"
+
+# Cada marcador do arquivo de prompt vira uma expressão do n8n.
+# (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
+MARCADORES = {
+    "[[ASSISTENTE]]": "{{ $env.ASSISTENTE_NOME || 'Clara' }}",
+    "[[AGORA]]": "{{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}",
+    "[[NOME]]": "{{ $json.nome || 'não informado' }}",
+}
+
+def corpo_do_prompt(texto):
+    """Só o que vem DEPOIS da linha que contém APENAS '=== PROMPT ==='.
+    Bug corrigido: antes o corte era na 1ª ocorrência do marcador em qualquer lugar, e o
+    cabeçalho do v1 cita o marcador numa frase, então parte do cabeçalho ia para a IA."""
+    linhas = texto.splitlines()
+    marcas = [i for i, l in enumerate(linhas) if l.strip() == "=== PROMPT ==="]
+    assert len(marcas) == 1, f"precisa de exatamente 1 linha '=== PROMPT ===' (achei {len(marcas)})"
+    return "\n".join(linhas[marcas[0] + 1:]).strip()
+
+def carregar_prompt(arquivo=PROMPT_VERSAO):
+    texto = open(os.path.join(RAIZ, "prompts", arquivo), encoding="utf-8").read()
+    corpo = corpo_do_prompt(texto)
     assert "{{" not in corpo, "o prompt não pode ter {{ }} literal (vira expressão do n8n)"
-    corpo = corpo.replace("[[AGORA]]",
-        "{{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}")
-    corpo = corpo.replace("[[NOME]]", "{{ $json.nome || 'não informado' }}")
+    for marca, expr in MARCADORES.items():
+        corpo = corpo.replace(marca, expr)
+    assert "[[" not in corpo, "sobrou marcador [[...]] sem tradução no prompt"
     return "=" + corpo
 
 PROMPT_EXPR = carregar_prompt()

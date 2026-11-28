@@ -202,6 +202,10 @@ Workflow: **`TF | Atendimento WhatsApp`**
 - `TF | notificar admin` (usado pelos dois acima)
 - `TF | comandos admin`
 
+> ⚠️ **Atualização (28/11/2026):** ferramentas da IA (*Call n8n Workflow Tool*) usam a versão
+> **publicada** até no chat de teste. As 2 sub-workflows de ferramenta estão publicadas, com OK do
+> usuário; o fluxo principal, não.
+>
 > ⚠️ **Regra do n8n 2.x (descoberta na Etapa 2):** sub-workflows só rodam na versão rascunho em
 > execuções **manuais/chat**. Em produção (webhook) elas precisam estar **publicadas**, senão dá
 > *"Workflow is not active and cannot be executed"*. Na integração, as sub-workflows das tools serão
@@ -548,7 +552,8 @@ Bot pausado por 24h. Para devolver: #bot on 5591999998888
   reiniciar o n8n. **Nenhuma mudança no workflow.**
 - **Desde a fase 4:** há um segundo modelo, `{{ $env.LLM_MODEL_RESERVA }}`, ligado ao AI Agent 3.1
   como reserva. Ele só é usado quando o principal falha.
-  - Hoje: Gemma 4 31B (principal) e Nemotron 3 Ultra (reserva), ambos `:free`.
+  - Hoje (desde 28/11/2026): Nemotron 3 Ultra (principal, Nvidia) e Gemma 4 31B (reserva, Google),
+    ambos `:free`. O reserva é de **outro provedor** de propósito. O porquê está em `docs/COMO-FUNCIONA.md`.
   - Os dois com `maxRetries = 0`, por causa da cota de 50 requisições por dia.
 - O nome do modelo é gravado em `interacoes.modelo`, então dá para comparar com SQL depois.
 - **Por que isso importa:** comparar modelos só é justo se **todo o resto for igual** (mesmo prompt,
