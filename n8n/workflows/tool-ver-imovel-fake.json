@@ -1,0 +1,86 @@
+{
+  "id": "TFtoolVerImovel",
+  "name": "TF | tool ver_imovel (FAKE)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "47b8dd77-27b8-5a2f-80cc-ae6d06485685",
+      "name": "Chamado por outro workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "codigo",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "97382fa7-5fed-54de-9c28-59b515d47b5d",
+      "name": "Catálogo FAKE (2 imóveis)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// CATÁLOGO FAKE: substitui temporariamente o GET em /api/imoveis.json do site.\n// Mesmo formato combinado na ARQUITETURA.md (seção 4.2). Quando o site tiver a rota,\n// este nó vira um HTTP Request e o nó \"Filtrar imóveis\" continua IGUAL.\nconst site = String($env.SITE_URL || '').replace(/\\/$/, '');\nreturn {\n  json: {\n    versao: 1,\n    fonte: 'FAKE',\n    gerado_em: '2026-11-27T12:00:00-03:00',\n    total: 2,\n    imoveis: [\n      {\n        codigo: 'FAKE-0001',\n        url: `${site}/imoveis/FAKE-0001`,\n        titulo: 'Casa de 3 quartos com quintal [FAKE]',\n        finalidade: 'venda',\n        tipo: 'casa',\n        status: 'disponivel',\n        cidade: 'Bragança',\n        bairro: 'Centro',\n        endereco_aproximado: 'Imóvel fictício para testes',\n        preco: 185000,\n        condominio: null,\n        iptu: 40,\n        area_util: 90,\n        area_terreno: 200,\n        quartos: 3, suites: 1, banheiros: 2, vagas: 2,\n        caracteristicas: ['Quintal', 'Área de serviço', 'Garagem coberta'],\n        descricao: 'Casa FICTÍCIA usada só para testar o agente. Aceita financiamento e Minha Casa Minha Vida.',\n        foto_principal: null,\n        aceita_financiamento: true,\n        elegivel_mcmv: true,\n        condicoes_pagamento: 'Financiamento bancário ou Minha Casa Minha Vida',\n        destaque: true,\n        loteamento_slug: null,\n        atualizado_em: '2026-11-27T12:00:00-03:00',\n      },\n      {\n        codigo: 'FAKE-0002',\n        url: `${site}/imoveis/FAKE-0002`,\n        titulo: 'Apartamento de 2 quartos perto do centro [FAKE]',\n        finalidade: 'aluguel',\n        tipo: 'apartamento',\n        status: 'disponivel',\n        cidade: 'Belém',\n        bairro: 'Centro',\n        endereco_aproximado: 'Imóvel fictício para testes',\n        preco: 2200,\n        condominio: 450,\n        iptu: 80,\n        area_util: 60,\n        area_terreno: null,\n        quartos: 2, suites: 1, banheiros: 2, vagas: 1,\n        caracteristicas: ['Varanda', 'Elevador', 'Portaria 24h'],\n        descricao: 'Apartamento FICTÍCIO usado só para testar o agente.',\n        foto_principal: null,\n        aceita_financiamento: false,\n        elegivel_mcmv: false,\n        condicoes_pagamento: 'Seguro-fiança ou caução',\n        destaque: false,\n        loteamento_slug: null,\n        atualizado_em: '2026-11-27T12:00:00-03:00',\n      },\n    ],\n  },\n};\n"
+      }
+    },
+    {
+      "id": "172c750c-51e4-5685-8e06-bf0386c35092",
+      "name": "Detalhar imóvel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// VER IMÓVEL: detalhes de UM imóvel pelo código. Também é código, não IA.\nconst p = $('Chamado por outro workflow').item.json;\nconst catalogo = $json;\nif (catalogo.versao !== 1 || !Array.isArray(catalogo.imoveis)) {\n  throw new Error('Formato do catálogo inesperado (versao != 1). Não vou adivinhar.');\n}\nconst codigo = String(p.codigo ?? '').trim().toUpperCase();\nif (!codigo) return { json: { erro: 'informe o código do imóvel (ex.: TF-0001)' } };\nconst i = catalogo.imoveis.find(x => String(x.codigo).toUpperCase() === codigo);\nif (!i) return { json: { erro: `imóvel ${codigo} não encontrado no catálogo` } };\n// Tudo menos coordenadas e campos internos. Vendido/reservado volta com o status,\n// para o agente explicar e oferecer parecidos.\nconst { lat, lng, loteamento_slug, ...detalhes } = i;\nreturn { json: {\n  fonte: catalogo.fonte ?? 'site',\n  imovel: detalhes,\n  aviso: i.status !== 'disponivel' ? `Este imóvel está ${i.status}. Não ofereça como disponível.` : null,\n} };\n"
+      }
+    }
+  ],
+  "connections": {
+    "Chamado por outro workflow": {
+      "main": [
+        [
+          {
+            "node": "Catálogo FAKE (2 imóveis)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catálogo FAKE (2 imóveis)": {
+      "main": [
+        [
+          {
+            "node": "Detalhar imóvel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

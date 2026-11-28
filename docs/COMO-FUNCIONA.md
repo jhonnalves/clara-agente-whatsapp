@@ -1,7 +1,8 @@
-# Como funciona: Agente Terra Firme v1 (parte 1)
+# Como funciona: Agente Terra Firme v1
 
-> Escopo desta parte: **webhook → filtro de segurança → deduplicação → ferramenta fake de imóveis**.
-> Ainda **sem IA** e **sem enviar nada** para o WhatsApp. O workflow está **despublicado**.
+> Escopo até a fase 4: **webhook → filtro de segurança → deduplicação → agente de IA (com
+> ferramentas de imóveis e memória) → registro**. Ainda **não envia nada** para o WhatsApp, e os
+> workflows estão **despublicados**. O catálogo de imóveis ainda é **fake** (2 imóveis).
 
 Cada nó tem duas perguntas respondidas: **o que faz** e **por que existe**. No fim há um
 resumo de "perguntas de entrevista" com respostas curtas.
@@ -18,17 +19,26 @@ PRODUÇÃO (quando for publicado)
  Teste manual ─▶ Payloads de teste ─┘                                          ▼            ▼
                                                                    Mensagem pronta   Duplicada: ignorar
                                                                           │
-                                                                          ▼
-                                                          Ferramenta fake: buscar_imoveis
-                                                          (sub-workflow "TF | tool buscar_imoveis (FAKE)")
+                                                                Teste de segurança? ── sim ─▶ Fim (sem IA)
+                                                                          │ não
+ Chat de teste ─▶ Adaptar chat ──────────────────────────────▶ Preparar entrada ─▶ É texto?
+                                                                          │ sim          │ não
+                                                                          ▼              ▼
+                                       Agente Terra Firme (modelo principal + reserva,  Resposta: só texto
+                                       memória, buscar_imoveis, ver_imovel)                    │
+                                             │ ok                │ erro                        │
+                                             ▼                   ▼                             │
+                                       Resposta da IA      Resposta de erro                    │
+                                             └───────────────────┴──────▶ Registrar interação ◀┘
 ```
 
-São três workflows no n8n:
+São quatro workflows no n8n:
 
 | Workflow | Para quê |
 |---|---|
 | **Agente Terra Firme - v1** | O fluxo principal (acima) |
 | **TF \| tool buscar_imoveis (FAKE)** | A ferramenta de busca de imóveis, com catálogo falso de 2 imóveis |
+| **TF \| tool ver_imovel (FAKE)** | Detalhes de um imóvel pelo código (mesmo catálogo) |
 | **TF \| testes buscar_imoveis (FAKE)** | Roda 10 casos de teste contra a ferramenta e mostra PASSOU/FALHOU |
 
 ---
@@ -123,21 +133,95 @@ São três workflows no n8n:
 - **Duplicada: ignorar:** um nó que não faz nada (*No Operation*). Existe só para deixar **explícito**
   no desenho que duplicadas terminam ali.
 
-### 8. Ferramenta fake: buscar_imoveis
+### 8. Teste de segurança? → Fim: teste de segurança (sem IA)
 
-- **O que faz:** chama a sub-workflow "TF | tool buscar_imoveis (FAKE)" e recebe a lista de imóveis.
-- **Por que existe agora:** é um **marcador de lugar** (*placeholder*). Na próxima etapa, quem vai
-  chamar a ferramenta é o **agente de IA**, escolhendo os filtros conforme a conversa. Por enquanto ela
-  é chamada sem filtros, só para provar que a cadeia está ligada.
-- **Versão do nó e modo:** *Execute Workflow* v1.3, no modo **"Run once with all items"** (o modo
-  recomendado; "Run once for each item" foi descontinuado).
-  - Todos os itens vão numa **única** execução da sub-workflow, em vez de uma execução por item.
-  - O resultado é o mesmo: os nós Code da ferramenta rodam "uma vez por item", então cada mensagem
-    recebe a sua resposta, na mesma ordem.
-  - Não precisou de *Loop Over Items*. O loop só seria necessário se a sub-workflow tratasse o lote
-    inteiro de uma vez (ex.: somando itens). Aqui, cada item é independente.
-  - *Workflow Inputs* fica vazio porque o gatilho da sub-workflow é *passthrough* (aceita os dados
-    como vierem). Assim os dados passam inteiros.
+- **O que faz:** se a mensagem veio do gerador de testes S0–S9 (campo `_teste` preenchido), o fluxo
+  **termina aqui**, antes da IA.
+- **Por que existe:** os testes de segurança rodam toda hora e não têm nada a ver com a IA. Sem esta
+  parada, cada rodada de S0–S9 gastaria 4 ou mais requisições das suas 50 diárias. Mensagens reais
+  do WhatsApp nunca têm `_teste`, então seguem para a IA.
+- **Antes (fase 3):** aqui ficava o nó "Ferramenta fake", que chamava a busca sem filtros só para
+  provar a ligação. Agora quem chama a ferramenta é a IA.
+
+---
+
+## Fase 4: o cérebro
+
+### 9. Chat de teste → Adaptar chat
+
+- **O que faz:** abre o chat do próprio n8n (botão **Open chat**) para você conversar com o agente
+  sem WhatsApp. "Adaptar chat" converte a mensagem do chat para o mesmo formato da mensagem do
+  WhatsApp.
+- **Telefone falso `teste-<sessão>`:** cada conversa do chat ganha uma memória própria e não se
+  mistura com a memória do seu número real. Clicar em "nova conversa" no chat começa do zero.
+- **Por que é seguro:** o chat está como **não público**, então só funciona dentro do editor do n8n,
+  logado. Ninguém de fora consegue usá-lo.
+
+### 10. Preparar entrada → É texto?
+
+- **Preparar entrada:** ponto de encontro. WhatsApp e chat chegam aqui iguais. Também anota a hora
+  de início, para medir quanto a IA demorou.
+- **É texto?:** áudio, imagem e figurinha recebem uma resposta fixa ("por enquanto só leio texto")
+  **sem chamar a IA**, o que não gasta requisição. Áudio e imagem são etapas futuras.
+
+### 11. Agente Terra Firme (AI Agent 3.1)
+
+O cérebro. Recebe o texto, decide se precisa de uma ferramenta, chama, lê o resultado e responde.
+
+| Sub-nó | Configuração | Por quê |
+|---|---|---|
+| **Modelo principal** | OpenRouter, modelo de `LLM_MODEL` (Gemma 4 31B, grátis) | Trocar de modelo = mudar o `.env`, sem mexer no fluxo. |
+| **Modelo reserva** | OpenRouter, modelo de `LLM_MODEL_RESERVA` (Nemotron 3 Ultra, grátis) | Se o principal falhar (limite, fora do ar), o reserva responde. A pessoa não fica sem resposta. |
+| **Memória por telefone** | Postgres, tabela `chat_historico`, chave = telefone canônico, 8 trocas | Ver abaixo. |
+| **buscar_imoveis** | Sub-workflow "TF \| tool buscar_imoveis (FAKE)" | A IA escolhe os filtros; o código filtra. |
+| **ver_imovel** | Sub-workflow "TF \| tool ver_imovel (FAKE)" | Detalhes de um imóvel pelo código. |
+
+Configurações que economizam a cota de 50 requisições por dia:
+- **`maxRetries = 0` nos modelos:** o padrão do n8n é tentar de novo 2 vezes, e cada tentativa
+  gastaria 1 requisição. Em vez de repetir, passamos direto para o reserva.
+- **`maxIterations = 4`:** teto de voltas "pensa → chama ferramenta → pensa". Evita que um modelo
+  confuso fique em loop queimando a cota.
+- **Sem streaming:** a resposta chega inteira, o que é mais simples de registrar.
+
+**Prompt:** vem de `prompts/sistema-v1.md`. O gerador (`n8n/gerar_workflows.py`) copia o texto para
+o nó e troca `[[AGORA]]` pela data e hora de Belém e `[[NOME]]` pelo nome do contato.
+- **Por que em arquivo:** cada mudança no prompt fica no git, com data e motivo. Dá para comparar a
+  "v1" com uma futura "v2".
+- **O que é crítico fica no código, não no prompt.** "Só falar de imóveis que vieram da ferramenta"
+  está no prompt, mas é o **código** que decide quais imóveis existem. O prompt cuida do estilo; o
+  código cuida das garantias.
+
+**Como a IA preenche os filtros (`$fromAI`)**
+- Cada campo da ferramenta tem nome, tipo e uma descrição curta, por exemplo
+  `preco_max: número inteiro (200 mil = 200000). 0 se não disse.`
+- O modelo lê essas descrições e preenche os campos.
+- O gatilho da sub-workflow **declara** os campos e seus tipos, em vez de aceitar qualquer coisa.
+- Valor inválido (ex.: "permuta") volta como `erro` explicando os valores aceitos, e a IA corrige.
+
+**Memória por número**
+- **Chave:** o telefone canônico, sempre com o 9. Assim a mesma pessoa nunca fica com duas memórias.
+- **Tamanho:** `MEMORY_WINDOW = 15` mensagens. O nó conta **trocas** (pergunta + resposta), então
+  usamos 8 trocas, cerca de 15 mensagens.
+- **Tabela própria** (`chat_historico`), separada de `leads`: memória é conversa crua e pode ser
+  apagada; lead é dado de negócio (fase 5).
+
+### 12. Resposta da IA / Resposta de erro / Resposta: só texto
+
+- **Resposta da IA:** pega o texto e a lista de ferramentas usadas. Se o **reserva** rodou, o log
+  registra `reserva: <modelo> (principal falhou)`, para a comparação de modelos ser honesta.
+- **Resposta de erro:** os **dois** modelos falharam. A pessoa recebe "estou com uma instabilidade,
+  pode mandar de novo?" em vez de silêncio. O erro real vai para o log.
+- **Resposta: só texto:** a resposta fixa para áudio e imagem.
+
+### 13. Registrar interação (Postgres → `interacoes`)
+
+- Grava telefone, modelo, pergunta, resposta, ferramentas usadas, tempo (ms) e erro.
+- **Por que:** é com essa tabela que se compara modelos com números, e não por impressão.
+- Os valores vão **separados** para o banco (parâmetros `$1…$7`), nunca colados no SQL. Isso evita
+  SQL injection e não quebra quando o texto tem aspas ou vírgulas.
+- É o último nó, então o chat de teste mostra a resposta que saiu dele.
+
+**Nada disso envia WhatsApp.** O envio pela Evolution entra na fase 7.
 
 ---
 
@@ -145,8 +229,10 @@ São três workflows no n8n:
 
 ### Chamado por outro workflow
 
-- **O que faz:** recebe os parâmetros de busca: `finalidade`, `tipo`, `cidade`, `preco_max`,
-  `quartos_min`, `financiamento`. Todos são opcionais.
+- **O que faz:** recebe os parâmetros de busca: `finalidade`, `tipo`, `cidade` (texto),
+  `preco_max` e `quartos_min` (número), `financiamento` (texto). Todos são opcionais.
+- **Campos declarados com tipo** (desde a fase 4): a IA vê exatamente o que pode mandar. Campo que
+  não vier chega como `null`, e o filtro entende `null` como "sem filtro".
 - **Por que é uma sub-workflow separada:** pode ser testada sozinha, e o mesmo código vai servir
   tanto para o fluxo de hoje quanto para o agente de IA amanhã (*Call n8n Workflow Tool*).
 
@@ -212,7 +298,20 @@ São três workflows no n8n:
 - **Na interface:** abra "TF | testes buscar_imoveis (FAKE)" e clique em **Execute workflow**. O nó
   *Conferir* mostra PASSOU/FALHOU por caso.
 - **Fora do n8n:** `node testes/tool-buscar-imoveis.test.js`. Roda o código **exato** dos nós Code
-  (lido dos JSONs) com dados simulados.
+  (lido dos JSONs) com dados simulados. Cobre também `ver_imovel` (V1–V4) e confere que as duas
+  ferramentas usam o mesmo catálogo.
+
+### IA de ponta a ponta (fumaça) ⚠️ gasta requisições
+
+- `bash testes/fumaca-fase4.sh` (no WSL) sobe um n8n descartável e manda 2 mensagens pelo
+  **webhook**, o mesmo caminho do WhatsApp, sem envio. Depois mostra o que foi registrado e quantas
+  chamadas ao OpenRouter foram feitas.
+- Gasta de 4 a 8 requisições. Use só quando mudar algo grande.
+- **Primeira rodada (28/11/2026):** 8 chamadas.
+  - As 2 do Gemma foram recusadas por "Rate limit reached" (2 vezes por mensagem).
+  - O Nemotron (reserva) respondeu as duas mensagens.
+  - A IA chamou `buscar_imoveis` com `compra, casa, Bragança, 200000` e depois `ver_imovel` com
+    `FAKE-0001`, usando a memória para saber qual era "essa casa".
 
 ---
 
@@ -226,9 +325,10 @@ No n8n 2.x, quando um workflow chama outro (*Execute Workflow* ou, no futuro, a 
 | Produção (webhook), CLI, agendamento | **publicada**. Se não estiver publicada: *"Workflow is not active and cannot be executed"* |
 
 Consequências:
-- Pela interface, tudo funciona sem publicar nada.
-- Pela CLI, o fluxo para no nó da ferramenta. É esperado e não afeta os testes S0–S9, que
-  acontecem antes.
+- Pela interface, tudo funciona sem publicar nada. Isso inclui o **chat de teste**: a IA chama as
+  ferramentas na versão rascunho.
+- Pela CLI, os testes S0–S9 terminam antes da IA (nó "Fim: teste de segurança"), então não dependem
+  de publicação.
 - **Na 2.49.x**, publicar virou um processo em duas partes:
   - O `n8n publish:workflow` só grava um **pedido** de publicação.
   - Quem aplica o pedido é o n8n **rodando**, que confere a fila a cada 15 s.

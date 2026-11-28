@@ -546,6 +546,10 @@ Bot pausado por 24h. Para devolver: #bot on 5591999998888
 
 - O nó OpenRouter Chat Model usa `{{ $env.LLM_MODEL }}`. Trocar de modelo = mudar o `.env` e
   reiniciar o n8n. **Nenhuma mudança no workflow.**
+- **Desde a fase 4:** há um segundo modelo, `{{ $env.LLM_MODEL_RESERVA }}`, ligado ao AI Agent 3.1
+  como reserva. Ele só é usado quando o principal falha.
+  - Hoje: Gemma 4 31B (principal) e Nemotron 3 Ultra (reserva), ambos `:free`.
+  - Os dois com `maxRetries = 0`, por causa da cota de 50 requisições por dia.
 - O nome do modelo é gravado em `interacoes.modelo`, então dá para comparar com SQL depois.
 - **Por que isso importa:** comparar modelos só é justo se **todo o resto for igual** (mesmo prompt,
   mesmas tools, mesmo roteiro). Com o modelo isolado numa variável, você muda uma coisa só por vez.

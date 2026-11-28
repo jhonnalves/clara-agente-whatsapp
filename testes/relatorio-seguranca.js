@@ -23,7 +23,9 @@ process.stdin.on('data', d => (s += d)).on('end', () => {
   const prontos = out('Mensagem pronta');
   // Saída "false" do IF = mensagens que o banco já conhecia (duplicadas)
   const dup = out('Mensagem nova?', 1);
-  const tool = out('Ferramenta fake: buscar_imoveis');
+  // Fase 4: mensagens de teste param ANTES da IA (não gastam requisição).
+  const fimTeste = out('Fim: teste de segurança (sem IA)');
+  const ia = Object.keys(rd).filter(n => /Agente|Modelo|Preparar entrada/.test(n));
   const admin = String(process.env.ADMIN_NUMBER || '');
 
   const idParaTeste = {};
@@ -46,9 +48,8 @@ process.stdin.on('data', d => (s += d)).on('end', () => {
   });
   console.table(linhas);
   console.log('itens: gerados', gerados.length, '| passaram filtro', filtro.length,
-    '| novos', prontos.length, '| duplicados', dup.length, '| saídas da ferramenta', tool.length);
-  if (tool[0]) console.log('ferramenta (1º item): fonte', tool[0].fonte, '| total', tool[0].total_encontrado,
-    '| códigos', (tool[0].resultados || []).map(r => r.codigo).join(', '));
+    '| novos', prontos.length, '| duplicados', dup.length, '| pararam antes da IA', fimTeste.length);
+  console.log('nós de IA executados:', ia.length ? ia.join(', ') + '  <-- NÃO deveria!' : 'nenhum (ok: teste não gasta requisição)');
   const nomes = Object.keys(rd);
   console.log('nós executados:', nomes.join(' → '));
 });

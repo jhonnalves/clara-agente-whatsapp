@@ -39,4 +39,24 @@ try {
   console.log('FALHOU: catálogo versao 2 deveria lançar erro'); falhas++;
 } catch (e) { console.log('PASSOU: catálogo com formato inesperado lança erro →', e.message); }
 
+// ---- ver_imovel (detalhes por código) ----
+const ver = wf('tool-ver-imovel-fake.json');
+const casosVer = [
+  ['V1', 'código existente',          { codigo: 'FAKE-0001' }, r => r.imovel?.codigo === 'FAKE-0001' && !('lat' in r.imovel)],
+  ['V2', 'minúsculo e com espaços',   { codigo: ' fake-0002 ' }, r => r.imovel?.codigo === 'FAKE-0002'],
+  ['V3', 'código que não existe',     { codigo: 'TF-9999' }, r => /não encontrado/.test(r.erro || '')],
+  ['V4', 'sem código (null)',         { codigo: null }, r => /informe o código/.test(r.erro || '')],
+];
+console.table(casosVer.map(([caso, descricao, params, ok]) => {
+  const r = rodar(code(ver, 'Detalhar imóvel'), { $env, $json: catalogo, $: () => ({ item: { json: params } }) }).json;
+  const passou = ok(r);
+  if (!passou) falhas++;
+  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
+}));
+
+// O catálogo da busca e o do ver_imovel precisam ser o MESMO código.
+if (code(ver, 'Catálogo FAKE (2 imóveis)') !== code(tool, 'Catálogo FAKE (2 imóveis)')) {
+  console.log('FALHOU: catálogos diferentes entre buscar_imoveis e ver_imovel'); falhas++;
+} else console.log('PASSOU: buscar_imoveis e ver_imovel usam o mesmo catálogo');
+
 process.exit(falhas ? 1 : 0);

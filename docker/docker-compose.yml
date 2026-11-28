@@ -35,6 +35,13 @@ services:
       # LGPD: execuções (com conteúdo de mensagens) são apagadas após 72h.
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=72
+      # Padrões que mudam na 3.0 (relatório de migração de 28/11/2026). Fixados com o valor de
+      # HOJE para que a ida à 3.0 não mude nada sem decisão nossa.
+      - N8N_UNVERIFIED_PACKAGES_ENABLED=true       # 3.0: false. O nó da Evolution é pacote da comunidade.
+      - N8N_RUNNERS_TASK_TIMEOUT=300               # 3.0: 60 s. Tempo máximo de um nó Code.
+      - N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES=2147483648   # 3.0: 256 MiB (hoje 2 GiB)
+      - N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES=5000  # 3.0: 1000
+      # (O 4º ponto do relatório, "importar workflow por URL", é remoção de recurso: não há variável.)
     extra_hosts:
       # Garante que host.docker.internal resolve para o Windows (onde a Evolution expõe a 8081).
       - "host.docker.internal:host-gateway"

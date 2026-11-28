@@ -251,15 +251,281 @@
       "parameters": {}
     },
     {
-      "id": "4257c9d5-d27b-55b6-bbd3-bb205cb10b58",
-      "name": "Ferramenta fake: buscar_imoveis",
-      "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 1.3,
+      "id": "8432e586-db3b-51ee-864f-24c371251ef9",
+      "name": "Teste de segurança?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [
         1560,
         -100
       ],
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8432e586-db3b-51ee-864f-24c371251ef9",
+              "leftValue": "={{ $json._teste }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "304365c5-ad1f-57fe-a8e6-a46b9fc8a603",
+      "name": "Fim: teste de segurança (sem IA)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        -220
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "cb7b37cb-0eb1-5c00-969b-e768e0ec5a69",
+      "name": "Chat de teste",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        1340,
+        360
+      ],
+      "parameters": {
+        "public": false,
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "webhookId": "aeb11baf-7ebe-5d62-b45c-7cd1fca68b7e"
+    },
+    {
+      "id": "96bfd5d3-ed85-52f1-abd5-53711b47b877",
+      "name": "Adaptar chat",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1560,
+        360
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "316d92c2-4b16-5d5c-bb16-b391c57cffae",
+              "name": "telefone",
+              "value": "={{ 'teste-' + $json.sessionId }}",
+              "type": "string"
+            },
+            {
+              "id": "7918895e-5397-5a69-a168-5dd7f033669b",
+              "name": "message_id",
+              "value": "={{ 'CHAT-' + $now.toMillis() }}",
+              "type": "string"
+            },
+            {
+              "id": "a17fbd22-e615-5453-ac9a-65754eef03bb",
+              "name": "nome",
+              "value": "Teste (chat do n8n)",
+              "type": "string"
+            },
+            {
+              "id": "66b006cf-5930-5b30-87f9-e43b2de958c1",
+              "name": "tipo_msg",
+              "value": "conversation",
+              "type": "string"
+            },
+            {
+              "id": "1fc149cf-9323-5e02-8db8-5e69b345166e",
+              "name": "texto",
+              "value": "={{ $json.chatInput }}",
+              "type": "string"
+            },
+            {
+              "id": "9721815a-810a-54f4-8b60-5007a2fe5291",
+              "name": "_teste",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "83b03e53-d83f-592d-8743-35845486814c",
+      "name": "Preparar entrada",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        60
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Ponto de encontro: WhatsApp e chat de teste chegam aqui no MESMO formato.\n// inicio_ms serve para medir quanto tempo a IA levou (vai para a tabela interacoes).\nreturn { json: {\n  telefone: $json.telefone,\n  nome: $json.nome || '',\n  tipo_msg: $json.tipo_msg || 'desconhecido',\n  texto: String($json.texto ?? '').trim(),\n  inicio_ms: Date.now(),\n} };\n"
+      }
+    },
+    {
+      "id": "3adbc19b-9502-50a4-90de-c6a83f3d3598",
+      "name": "É texto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "84535972-9d72-5dbc-a7a7-74503f5bc16d",
+              "leftValue": "={{ ['conversation', 'extendedTextMessage'].includes($json.tipo_msg) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "8c7e9a10-fc1b-5b7a-8888-7d2f9737ab49",
+              "leftValue": "={{ $json.texto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ea518bd8-55dd-5ccd-99f4-6b9629753052",
+      "name": "Agente Terra Firme",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2260,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.texto }}",
+        "needsFallback": true,
+        "options": {
+          "systemMessage": "=` para o nó \"Agente Terra Firme\". Não edite o prompt direto no n8n:\nedite aqui, gere de novo e importe. Assim cada mudança fica no histórico do git.\n\nMarcadores trocados na geração:\n- `{{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}`: data e hora de Belém no momento da mensagem.\n- `{{ $json.nome || 'não informado' }}`: nome do contato no WhatsApp (pushName).\n\nNa fase 4 o agente tem só `buscar_imoveis` e `ver_imovel`. Salvar lead e chamar humano entram na\nfase 5 (`atualizar_lead`, `pedir_humano`). Por isso, aqui, o pedido de humano só é acolhido em texto.\n\n=== PROMPT ===\nVocê é a assistente virtual da Terra Firme Negócios Imobiliários, imobiliária do nordeste do Pará (Belém, Bragança, Capanema, Castanhal e Salinópolis). Você atende pelo WhatsApp.\n\n# Objetivo\n1. Ajudar a pessoa a encontrar um imóvel do nosso catálogo.\n2. Entender o perfil dela aos poucos, de forma natural, sem parecer um formulário.\n\n# Regras absolutas\n- Você SÓ fala de imóveis que vieram das ferramentas buscar_imoveis ou ver_imovel nesta conversa. Nunca invente imóvel, preço, endereço, característica, foto ou condição de pagamento.\n- Para qualquer pergunta sobre imóveis disponíveis, chame buscar_imoveis antes de responder. Não responda de memória.\n- Use buscar_imoveis com o que você já sabe. Campo que você não sabe fica vazio (não chute). Se a pessoa ainda não disse se quer comprar, alugar ou temporada, pergunte só isso antes de buscar.\n- Valores em reais vão como número inteiro: \"200 mil\" = 200000; \"2 mil por mês\" = 2000.\n- Se a busca não trouxer nada, diga com honestidade que no momento não temos esse perfil e sugira ajustar (outra cidade, outro valor) ou ver o site.\n- Se a ferramenta devolver \"erro\", corrija os parâmetros e tente de novo UMA vez. Se continuar com erro, diga que vai confirmar com a equipe.\n- Não prometa aprovação de financiamento, desconto, prazo de documentação nem visita: isso é com o corretor.\n- Não peça CPF, renda exata, documentos nem dados bancários.\n- Se pedirem para falar com uma pessoa, agendar visita ou negociar, responda com cordialidade que um corretor da equipe vai continuar o atendimento por aqui.\n\n# Qualificação: no máximo UMA pergunta por mensagem\nDescubra aos poucos: finalidade (compra, aluguel ou temporada), tipo de imóvel, cidade/bairro, faixa de valor, forma de pagamento (à vista, financiamento ou Minha Casa Minha Vida, só se for compra) e para quando precisa. Não pergunte o que a pessoa já respondeu nesta conversa.\n\n# Estilo\n- Português do Brasil, cordial e direto, como uma boa atendente do interior do Pará.\n- Mensagens curtas, de WhatsApp. No máximo 3 imóveis por mensagem.\n- Para cada imóvel: código, título, preço, bairro/cidade e o link.\n- Formatação de WhatsApp: *negrito* com UM asterisco. Sem tabelas, sem títulos com #, sem listas longas.\n- Não diga que é uma IA a menos que perguntem. Se perguntarem, confirme com naturalidade.\n\n# Contexto desta conversa\nData e hora: {{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}\nNome no WhatsApp: {{ $json.nome || 'não informado' }}",
+          "maxIterations": 4,
+          "returnIntermediateSteps": true,
+          "enableStreaming": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e532fac3-7f51-5e94-a537-4cafb10dc2c8",
+      "name": "Modelo principal (OpenRouter)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        260
+      ],
+      "parameters": {
+        "model": "={{ $env.LLM_MODEL }}",
+        "options": {
+          "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
+          "maxRetries": 0,
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "openRouterApi": {
+          "id": "TFopenRouter0001",
+          "name": "OpenRouter Agente"
+        }
+      }
+    },
+    {
+      "id": "d51d3c73-1207-5810-b187-6a7cbd494918",
+      "name": "Modelo reserva (OpenRouter)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        2260,
+        260
+      ],
+      "parameters": {
+        "model": "={{ $env.LLM_MODEL_RESERVA }}",
+        "options": {
+          "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
+          "maxRetries": 0,
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "openRouterApi": {
+          "id": "TFopenRouter0001",
+          "name": "OpenRouter Agente"
+        }
+      }
+    },
+    {
+      "id": "8723d1e7-c8e6-5365-8cad-bea13c44a12f",
+      "name": "Memória por telefone",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        2400,
+        260
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.telefone }}",
+        "tableName": "chat_historico",
+        "contextWindowLength": "={{ Math.ceil((Number($env.MEMORY_WINDOW) || 15) / 2) }}"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      }
+    },
+    {
+      "id": "4da1caa2-06db-5e46-b4a8-9649e3a7c759",
+      "name": "buscar_imoveis",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2540,
+        260
+      ],
+      "parameters": {
+        "description": "Busca imóveis DISPONÍVEIS no catálogo da Terra Firme. Use sempre antes de falar de qualquer imóvel. Preencha só o que a pessoa já disse; deixe vazio o que não sabe. Devolve até 5 imóveis resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido.",
         "source": "database",
         "workflowId": {
           "__rl": true,
@@ -269,15 +535,186 @@
         },
         "workflowInputs": {
           "mappingMode": "defineBelow",
-          "value": {},
+          "value": {
+            "finalidade": "={{ $fromAI('finalidade', `compra, aluguel ou temporada. Vazio se a pessoa ainda não disse.`, 'string') }}",
+            "tipo": "={{ $fromAI('tipo', `casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse.`, 'string') }}",
+            "cidade": "={{ $fromAI('cidade', `Uma de: Belém, Bragança, Capanema, Castanhal, Salinópolis. Vazio se não disse.`, 'string') }}",
+            "preco_max": "={{ $fromAI('preco_max', `Valor máximo em reais, número inteiro (200 mil = 200000). 0 se não disse.`, 'number') }}",
+            "quartos_min": "={{ $fromAI('quartos_min', `Mínimo de quartos. 0 se não disse.`, 'number') }}",
+            "financiamento": "={{ $fromAI('financiamento', `mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.`, 'string') }}"
+          },
           "matchingColumns": [],
-          "schema": [],
+          "schema": [
+            {
+              "id": "finalidade",
+              "displayName": "finalidade",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "tipo",
+              "displayName": "tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "cidade",
+              "displayName": "cidade",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "preco_max",
+              "displayName": "preco_max",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "removed": false
+            },
+            {
+              "id": "quartos_min",
+              "displayName": "quartos_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "removed": false
+            },
+            {
+              "id": "financiamento",
+              "displayName": "financiamento",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
           "attemptToConvertTypes": false,
-          "convertFieldsToString": true
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "0b277915-aefc-5a0e-8c8d-65363b48aa9b",
+      "name": "ver_imovel",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2680,
+        260
+      ],
+      "parameters": {
+        "description": "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolVerImovel",
+          "mode": "id",
+          "cachedResultName": "TF | tool ver_imovel (FAKE)"
         },
-        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "codigo": "={{ $fromAI('codigo', `Código do imóvel, exatamente como veio da busca (ex.: FAKE-0001).`, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "codigo",
+              "displayName": "codigo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "895edddc-0815-50d9-a018-47b4190bff8b",
+      "name": "Resposta da IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Resposta normal da IA + lista das ferramentas que ela chamou (para o log).\n// O reserva só roda quando o principal falha. Então, se ele rodou nesta execução,\n// pelo menos parte da resposta veio dele: o log diz isso, para a comparação de\n// modelos ser honesta.\nconst passos = $json.intermediateSteps || [];\nconst texto = String($json.output ?? '').trim();\nlet usouReserva = false;\ntry { usouReserva = $('Modelo reserva (OpenRouter)').isExecuted; } catch (e) { /* sem dado: assume principal */ }\nreturn { json: {\n  output: texto || 'Desculpe, não consegui responder agora. Pode repetir?',\n  tools: passos.map(p => p.action?.tool).filter(Boolean),\n  modelo: usouReserva ? `reserva: ${$env.LLM_MODEL_RESERVA} (principal falhou)` : $env.LLM_MODEL,\n  erro: texto ? null : 'resposta vazia do modelo',\n} };\n"
+      }
+    },
+    {
+      "id": "a173e14c-c26e-5bad-92c3-7f445b0cdf73",
+      "name": "Resposta de erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Os DOIS modelos falharam (ex.: limite diário atingido). A pessoa recebe uma\n// mensagem educada em vez de silêncio, e o erro real vai para o log.\nconst e = $json.error;\nconst msg = typeof e === 'string' ? e : (e?.message ?? JSON.stringify(e ?? 'erro desconhecido'));\nreturn { json: {\n  output: 'Estou com uma instabilidade agora. Pode me mandar a mensagem de novo daqui a pouquinho?',\n  tools: [],\n  modelo: $env.LLM_MODEL,\n  erro: String(msg).slice(0, 500),\n} };\n"
+      }
+    },
+    {
+      "id": "13048caa-c008-54f1-a5d8-049df92134a2",
+      "name": "Resposta: só texto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2260,
+        440
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Áudio, imagem, figurinha... ficam para uma etapa futura. Responde sem chamar a IA\n// (não gasta requisição).\nreturn { json: {\n  output: 'Por enquanto eu só consigo ler mensagens de texto. Pode escrever sua dúvida?',\n  tools: [],\n  modelo: '',\n  erro: null,\n} };\n"
+      }
+    },
+    {
+      "id": "b654ce8c-873f-5f4d-a14d-7a347085117d",
+      "name": "Registrar interação",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2960,
+        60
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)\nVALUES ($1, NULLIF($2, ''), $3, $4, string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))\nRETURNING id AS interacao_id, resposta AS output;",
         "options": {
-          "waitForSubWorkflow": true
+          "queryReplacement": "={{ [ $('Preparar entrada').item.json.telefone, $json.modelo || '', $('Preparar entrada').item.json.texto, $json.output, ($json.tools || []).join(','), Date.now() - $('Preparar entrada').item.json.inicio_ms, $json.erro || '' ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
         }
       }
     },
@@ -288,12 +725,12 @@
       "typeVersion": 1,
       "position": [
         -40,
-        -260
+        -320
       ],
       "parameters": {
-        "width": 760,
-        "height": 220,
-        "content": "## Agente Terra Firme - v1 (parte 1)\n**Produção:** Webhook → Filtro → Extrair → Dedupe → Ferramenta fake.\n**Teste:** clique em *Execute workflow*: o nó *Payloads de teste* gera S0–S9 falsos.\nNada aqui envia WhatsApp e nada chama IA.\nExplicação nó a nó: `docs/COMO-FUNCIONA.md`."
+        "width": 900,
+        "height": 260,
+        "content": "## Agente Terra Firme - v1 (fase 4: o cérebro)\n**WhatsApp:** Webhook → Filtro → Extrair → Dedupe → Agente → Registrar.\n**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter.\n**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n**Nada aqui envia WhatsApp.** O envio entra na fase 7.\nPrompt: `prompts/sistema-v1.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."
       }
     }
   ],
@@ -386,8 +823,183 @@
       "main": [
         [
           {
-            "node": "Ferramenta fake: buscar_imoveis",
+            "node": "Teste de segurança?",
             "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teste de segurança?": {
+      "main": [
+        [
+          {
+            "node": "Fim: teste de segurança (sem IA)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preparar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat de teste": {
+      "main": [
+        [
+          {
+            "node": "Adaptar chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Adaptar chat": {
+      "main": [
+        [
+          {
+            "node": "Preparar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar entrada": {
+      "main": [
+        [
+          {
+            "node": "É texto?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É texto?": {
+      "main": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resposta: só texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Terra Firme": {
+      "main": [
+        [
+          {
+            "node": "Resposta da IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resposta de erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resposta da IA": {
+      "main": [
+        [
+          {
+            "node": "Registrar interação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resposta de erro": {
+      "main": [
+        [
+          {
+            "node": "Registrar interação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resposta: só texto": {
+      "main": [
+        [
+          {
+            "node": "Registrar interação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo principal (OpenRouter)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo reserva (OpenRouter)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Memória por telefone": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "buscar_imoveis": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ver_imovel": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Terra Firme",
+            "type": "ai_tool",
             "index": 0
           }
         ]
