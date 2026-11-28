@@ -1,0 +1,2 @@
+# Scripts de shell precisam de fim de linha LF (o bash do WSL/Linux quebra com CRLF).
+*.sh eol=lf

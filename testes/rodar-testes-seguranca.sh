@@ -11,7 +11,7 @@
 # aqui (filtro e deduplicação) rodam antes disso.
 set -u
 cd "$(dirname "$0")/.."
-C=agente_n8n
+C=${N8N_CONTAINER:-agente_n8n}   # outro container: N8N_CONTAINER=nome bash ...
 docker cp testes/relatorio-seguranca.js $C:/tmp/relatorio.js >/dev/null
 # A CLI sobe o próprio task runner: outra porta de broker evita colidir com o n8n principal.
 EXE="docker exec -e N8N_RUNNERS_BROKER_PORT=5699"

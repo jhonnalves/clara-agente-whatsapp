@@ -129,6 +129,15 @@ São três workflows no n8n:
 - **Por que existe agora:** é um **marcador de lugar** (*placeholder*). Na próxima etapa, quem vai
   chamar a ferramenta é o **agente de IA**, escolhendo os filtros conforme a conversa. Por enquanto ela
   é chamada sem filtros, só para provar que a cadeia está ligada.
+- **Versão do nó e modo:** *Execute Workflow* v1.3, no modo **"Run once with all items"** (o modo
+  recomendado; "Run once for each item" foi descontinuado).
+  - Todos os itens vão numa **única** execução da sub-workflow, em vez de uma execução por item.
+  - O resultado é o mesmo: os nós Code da ferramenta rodam "uma vez por item", então cada mensagem
+    recebe a sua resposta, na mesma ordem.
+  - Não precisou de *Loop Over Items*. O loop só seria necessário se a sub-workflow tratasse o lote
+    inteiro de uma vez (ex.: somando itens). Aqui, cada item é independente.
+  - *Workflow Inputs* fica vazio porque o gatilho da sub-workflow é *passthrough* (aceita os dados
+    como vierem). Assim os dados passam inteiros.
 
 ---
 
@@ -220,6 +229,12 @@ Consequências:
 - Pela interface, tudo funciona sem publicar nada.
 - Pela CLI, o fluxo para no nó da ferramenta. É esperado e não afeta os testes S0–S9, que
   acontecem antes.
+- Para testar o fluxo **inteiro** pela CLI sem publicar nada no seu n8n, use um n8n **descartável**:
+  - Um container temporário com banco vazio, sem porta e sem volume.
+  - Ele importa os 3 workflows e publica a ferramenta **só lá dentro**.
+  - Roda T1–T10 e S0–S9 e depois é apagado.
+  - Foi assim que a troca para o nó v1.3 foi validada. O script dos testes aceita
+    `N8N_CONTAINER=<nome>` para apontar para outro container.
 - **Na integração real, a sub-workflow da ferramenta precisará ser publicada.** Publicá-la é seguro:
   ela não tem webhook nem gatilho externo, só pode ser chamada por outro workflow do mesmo dono
   (`callerPolicy: workflowsFromSameOwner`).
