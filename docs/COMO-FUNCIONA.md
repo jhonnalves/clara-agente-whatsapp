@@ -229,7 +229,12 @@ Consequências:
 - Pela interface, tudo funciona sem publicar nada.
 - Pela CLI, o fluxo para no nó da ferramenta. É esperado e não afeta os testes S0–S9, que
   acontecem antes.
-- Para testar o fluxo **inteiro** pela CLI sem publicar nada no seu n8n, use um n8n **descartável**:
+- **Na 2.49.x**, publicar virou um processo em duas partes:
+  - O `n8n publish:workflow` só grava um **pedido** de publicação.
+  - Quem aplica o pedido é o n8n **rodando**, que confere a fila a cada 15 s.
+  - Sem o servidor ligado, a sub-workflow continua "not active".
+- Para testar o fluxo **inteiro** pela CLI sem publicar nada no seu n8n, use um n8n **descartável**,
+  com o servidor ligado:
   - Um container temporário com banco vazio, sem porta e sem volume.
   - Ele importa os 3 workflows e publica a ferramenta **só lá dentro**.
   - Roda T1–T10 e S0–S9 e depois é apagado.
@@ -238,6 +243,27 @@ Consequências:
 - **Na integração real, a sub-workflow da ferramenta precisará ser publicada.** Publicá-la é seguro:
   ela não tem webhook nem gatilho externo, só pode ser chamada por outro workflow do mesmo dono
   (`callerPolicy: workflowsFromSameOwner`).
+
+---
+
+## Relatório de migração para o n8n 3.0 (rodado em 28/11/2026, na 2.49.8)
+
+O n8n tem 69 regras que apontam o que vai quebrar ou mudar na 3.0. Resultado:
+
+- **Workflows `TF` (os deste projeto): nenhum achado.**
+- **Workflow antigo "Template Bruno Gabarra…":**
+  - Usa o AI Agent na versão 1.7, e versões abaixo da 2 deixam de existir na 3.0.
+  - Não é nosso. O nosso agente nasce na versão 3.1.
+- **Configuração da instância:** são 4 padrões que vão mudar. Hoje dependemos do valor atual sem tê-lo
+  escrito no compose.
+  - **Pacotes da comunidade não verificados desligados por padrão.** É o que mais importa para nós: o
+    nó da Evolution é um pacote da comunidade. Antes da 3.0, fixar
+    `N8N_UNVERIFIED_PACKAGES_ENABLED=true` no compose.
+  - **Tempo máximo do nó Code cai de 5 min para 1 min.** Nossos nós Code levam milissegundos, então
+    não nos afeta. Ainda assim, vale fixar.
+  - **Limites do nó de compressão (zip) menores.** Não usamos esse nó.
+  - **Importar workflow por URL sai do editor.** Não usamos.
+- Nada foi corrigido ainda (decisão sua).
 
 ---
 

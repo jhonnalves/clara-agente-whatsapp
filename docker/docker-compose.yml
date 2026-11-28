@@ -8,8 +8,11 @@ name: agente-imobiliaria
 
 services:
   n8n:
-    # Mesma versão do n8n antigo (2.32.6): reaproveitamos o banco dele sem migração.
-    image: n8nio/n8n:2.32.6
+    # Versão FIXA (nunca "latest"): última estável da linha 2.x em 28/11/2026.
+    # A tag diz a versão. O digest (@sha256) garante que é exatamente aquela imagem.
+    # Para atualizar: backup do ~/.n8n, trocar as duas partes, recriar e rodar os testes.
+    # Rollback para a 2.32.6 exige restaurar o backup (o banco migra só para frente).
+    image: n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33
     container_name: agente_n8n
     restart: unless-stopped
     ports:

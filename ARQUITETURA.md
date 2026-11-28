@@ -46,6 +46,39 @@ Verificado em 27/11/2026, olhando direto no Docker e no site publicado.
 O n8n é definido em `~/n8n/docker-compose.yml` (dentro do WSL), com os dados em `~/.n8n`
 (banco SQLite, onde ficam os workflows e as credenciais).
 
+### 0.1.1 Versão do n8n em uso (atualizada em 28/11/2026)
+
+| | Antes | Agora |
+|---|---|---|
+| Container | `agente_n8n` | `agente_n8n` (mesmo) |
+| Versão | 2.32.6 | **2.49.8**: última estável da linha 2.x em 28/11/2026. Todas as 3.x ainda eram pré-lançamento. |
+| Imagem no compose | `n8nio/n8n:2.32.6` | `n8nio/n8n:2.49.8@sha256:9a83f640…` (tag + digest) |
+
+- **Por que fixar a versão, e não usar `latest`:**
+  - `latest` muda sozinha a cada lançamento. Um `docker compose pull` qualquer poderia levar o n8n
+    para outra versão sem você decidir, ou até para a 3.0 quando ela virar a `latest`.
+  - Atualizar o n8n **migra o banco só para frente**. Voltar exige restaurar backup. Isso precisa ser
+    uma decisão consciente, não um efeito colateral.
+  - Com a versão fixa, "funcionou ontem" quer dizer a mesma coisa hoje. Os testes S0–S9 e T1–T10
+    valem para aquela versão exata.
+  - O digest (`@sha256`) vai além da tag: garante que a imagem é **byte a byte** a mesma, mesmo que
+    alguém publique a tag de novo.
+- **Como foi a atualização:**
+  1. Backup com o n8n **parado**, para o SQLite não estar sendo escrito:
+     `~/backups/n8n-backup-20261128-104017-antes-2.49.8.tar.gz`, verificado com diff e `integrity_check`.
+  2. Troca da imagem e recriação do container.
+  3. 141 migrações de banco aplicadas automaticamente.
+  4. Conferências: mesma chave, 15 workflows, 9 credenciais que decriptam, 0 publicados, nó da Evolution
+     OK, S0–S9 e T1–T10 passando.
+- **Rollback para a 2.32.6:** parar o container, restaurar o `tar.gz` em `~/.n8n`, voltar a imagem no
+  compose e recriar. A imagem 2.32.6 continua no Docker local.
+- **O que mudou na 2.49.x e nos afeta:** a publicação passou a ser aplicada pelo **n8n rodando**, por
+  uma fila checada a cada 15 s. O `n8n publish:workflow` da CLI só grava o pedido.
+  - No n8n real (sempre rodando), nada muda.
+  - No n8n descartável dos testes, o servidor precisa estar ligado.
+- **Relatório de migração para a 3.0 (28/11/2026):** nenhum achado nos workflows `TF`. Os avisos são
+  de configuração da instância e de um workflow antigo. Resumo em `docs/COMO-FUNCIONA.md`.
+
 ### 0.2 Problemas encontrados (precisam ser resolvidos antes de construir)
 
 **🔴 P1: Conflito de porta: o n8n não está no ar.**
@@ -173,6 +206,7 @@ Workflow: **`TF | Atendimento WhatsApp`**
 > execuções **manuais/chat**. Em produção (webhook) elas precisam estar **publicadas**, senão dá
 > *"Workflow is not active and cannot be executed"*. Na integração, as sub-workflows das tools serão
 > publicadas. Isso é seguro: elas não têm gatilho externo. Detalhes em `docs/COMO-FUNCIONA.md`.
+> Na 2.49.x, a publicação é aplicada pelo n8n **rodando**, por uma fila (ver 0.1.1).
 
 **Por que sub-workflows em vez de tudo num fluxo só?** Cada tool fica testável sozinha (você roda com
 dados de exemplo sem precisar do WhatsApp), o fluxo principal fica legível e uma tool pode ser reusada
