@@ -1,5 +1,7 @@
 # Roadmap: Agente Terra Firme
 
+> Sessão nova? Comece lendo `docs/RETOMADA.md` e depois este arquivo.
+
 **Progresso geral: 50%** (4 de 8 fases feitas)
 
 | # | Fase | Status | O que é |
