@@ -15,7 +15,7 @@ db.all(`select e.id, e.status, e.mode, w.name as wf, d.data from execution_entit
     const princ = (rd['Modelo principal (OpenRouter)'] || []);
     const res = (rd['Modelo reserva (OpenRouter)'] || []);
     const erros = [...princ, ...res].filter(x => x.error).map(x => x.error.message?.slice(0, 120));
-    const tools = ['buscar_imoveis', 'ver_imovel'].flatMap(t => (rd[t] || []).map(x =>
+    const tools = ['buscar_imoveis', 'ver_imovel', 'atualizar_lead', 'pedir_humano'].flatMap(t => (rd[t] || []).map(x =>
       t + '(' + JSON.stringify(x.inputOverride?.ai_tool?.[0]?.[0]?.json ?? x.data?.ai_tool?.[0]?.[0]?.json?.query ?? '') .slice(0, 160) + ')'));
     total += princ.length + res.length;
     console.log(`execução ${r.id} (${r.status}): principal ${princ.length}x | reserva ${res.length}x` +

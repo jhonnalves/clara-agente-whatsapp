@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const raiz = path.join(__dirname, '..');
 
-const VERSAO = 'sistema-v3.md';
+const VERSAO = 'sistema-v4.md';
 const arquivo = fs.readFileSync(path.join(raiz, 'prompts', VERSAO), 'utf8').replace(/\r\n/g, '\n');
 const linhas = arquivo.split('\n');
 const iMarca = linhas.findIndex(l => l.trim() === '=== PROMPT ===');
@@ -40,8 +40,10 @@ checa('nenhuma linha do cabeçalho aparece no nó', vazadas.length === 0, vazada
 const desfeito = noPrompt.replace(/^=/, '')
   .replace(/\{\{ \$env\.ASSISTENTE_NOME[^}]*\}\}/g, '[[ASSISTENTE]]')
   .replace(/\{\{ \(\$env\.SITE_URL[^}]*\}\}/g, '[[SITE]]')
+  .replace(/\{\{ \(\$env\.HORARIO_ATENDIMENTO[^}]*\}\}/g, '[[HORARIO]]')
   .replace(/\{\{ \$now[^}]*\}\}/g, '[[AGORA]]')
-  .replace(/\{\{ \$json\.nome[^}]*\}\}/g, '[[NOME]]');
+  .replace(/\{\{ \$json\.nome[^}]*\}\}/g, '[[NOME]]')
+  .replace(/\{\{ \$json\.resumo_lead[^}]*\}\}/g, '[[LEAD]]');
 checa('texto do nó = texto do arquivo, palavra por palavra', desfeito === corpo,
   (() => { const i = [...desfeito].findIndex((c, k) => c !== corpo[k]); return `1ª diferença na posição ${i}: "${desfeito.slice(i, i + 40)}" vs "${corpo.slice(i, i + 40)}"`; })());
 checa('nó começa com "Você é a"', noPrompt.startsWith('=Você é a '));
@@ -50,5 +52,9 @@ checa('nó começa com "Você é a"', noPrompt.startsWith('=Você é a '));
 checa('não sobrou [[...]] no nó', !/\[\[[A-Z]+\]\]/.test(noPrompt));
 checa('nome da assistente vem de $env.ASSISTENTE_NOME (2 vezes)', (noPrompt.match(/\$env\.ASSISTENTE_NOME/g) || []).length === 2);
 checa('link do site vem de $env.SITE_URL (2 vezes: busca vazia e erro)', (noPrompt.match(/\$env\.SITE_URL/g) || []).length === 2);
+// v4 (fase 5)
+checa('horário vem de $env.HORARIO_ATENDIMENTO (1 vez, no contexto)', (noPrompt.match(/\$env\.HORARIO_ATENDIMENTO/g) || []).length === 1);
+checa('perfil salvo vem de $json.resumo_lead (1 vez, no contexto)', (noPrompt.match(/\$json\.resumo_lead/g) || []).length === 1);
+checa('prompt cita as ferramentas atualizar_lead e pedir_humano', /atualizar_lead/.test(noPrompt) && /pedir_humano/.test(noPrompt));
 
 process.exit(falhas ? 1 : 0);

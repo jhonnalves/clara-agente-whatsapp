@@ -1,0 +1,182 @@
+{
+  "id": "TFtestesFase5",
+  "name": "TF | testes fase 5",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "54da7442-effc-5fe8-901d-e8d8ff2267f1",
+      "name": "Rodar testes",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "26516be9-2358-5524-a359-9cc751ad485f",
+      "name": "Casos atualizar_lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Casos de atualizar_lead, em SEQUÊNCIA (cada um parte do estado deixado pelo anterior).\n// Telefone \"teste-f5-<hora>\": novo a cada rodada, nunca um número real.\nconst telefone = 'teste-f5-' + Date.now();\nconst c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });\nreturn [\n  c('A1', 'finalidade inválida (\"permuta\")', 'erro', { finalidade: 'permuta' }),\n  c('A2', 'valor negativo', 'erro', { valor_max: -5 }),\n  c('A3', 'mínimo maior que o máximo', 'erro', { valor_min: 300000, valor_max: 200000 }),\n  c('A4', 'código de imóvel inválido', 'erro', { imovel_interesse: 'casa azul' }),\n  c('A5', 'compra, casa, Bragança', ['faixa de valor', 'forma de pagamento', 'para quando precisa'],\n    { finalidade: 'compra', tipo_imovel: 'casa', regiao: 'Bragança' }),\n  c('A6', 'até 200 mil, \"Minha Casa Minha Vida\" (sem repetir o resto)', ['para quando precisa'],\n    { valor_max: 200000, financiamento: 'Minha Casa Minha Vida' }),\n  c('A7', 'interesse \"fake-0001\" (minúsculo)', ['para quando precisa'], { imovel_interesse: 'fake-0001' }),\n  c('A8', 'mesmo interesse de novo (não repete)', ['para quando precisa'], { imovel_interesse: 'FAKE-0001' }),\n  c('A9', 'prazo: qualifica (gera 1 aviso)', [], { prazo: 'ate_3_meses' }),\n  c('A10', 'muda a região depois de qualificado (sem aviso novo)', [], { regiao: 'Bragança, Centro' }),\n  c('A11', 'aceita alerta (gera 1 aviso)', [], { quer_alerta: true }),\n  c('A12', 'aceita alerta de novo (sem aviso novo)', [], { quer_alerta: true }),\n];\n"
+      }
+    },
+    {
+      "id": "1d9ada7a-f91e-54ce-83b9-72bacad4bd65",
+      "name": "Chamar atualizar_lead",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolAtualizarLead",
+          "mode": "id",
+          "cachedResultName": "TF | tool atualizar_lead"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "baaeb6c8-ac3a-57c3-9e4e-fcba8e60e9e1",
+      "name": "Casos pedir_humano",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Casos de pedir_humano, no MESMO telefone de teste.\nconst telefone = $('Casos atualizar_lead').first().json.telefone;\nconst c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });\nreturn [\n  c('P1', 'motivo inválido', 'erro', { motivo: 'xyz', resumo: 'teste' }),\n  c('P2', 'visita (liga a trava, gera 1 aviso)', 'ok', { motivo: 'visita', resumo: 'Quer visitar a FAKE-0001 no sábado de manhã.' }),\n];\n"
+      }
+    },
+    {
+      "id": "b187bf46-8916-56a6-8cc7-b147ad7502ca",
+      "name": "Chamar pedir_humano",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolPedirHumano",
+          "mode": "id",
+          "cachedResultName": "TF | tool pedir_humano"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f46a620f-6267-5be3-ad7d-8bb6bdebb7ad",
+      "name": "Conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Compara cada resposta com o esperado. O estado final no banco é conferido pelo script.\nconst linha = (c, r) => {\n  const obtido = r.erro ? 'erro' : (r.ok === true ? (Array.isArray(r.falta_saber) ? r.falta_saber : 'ok') : r);\n  const ok = JSON.stringify(obtido) === JSON.stringify(c.espera);\n  return { json: { caso: c.caso, descricao: c.descricao, esperado: JSON.stringify(c.espera),\n    obtido: JSON.stringify(obtido), resultado: ok ? 'PASSOU' : 'FALHOU', telefone: c.telefone } };\n};\nconst ca = $('Casos atualizar_lead').all(), ra = $('Chamar atualizar_lead').all();\nconst cp = $('Casos pedir_humano').all(), rp = $('Chamar pedir_humano').all();\nreturn [\n  ...ca.map((c, i) => linha(c.json, ra[i]?.json ?? {})),\n  ...cp.map((c, i) => linha(c.json, rp[i]?.json ?? {})),\n];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Rodar testes": {
+      "main": [
+        [
+          {
+            "node": "Casos atualizar_lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Casos atualizar_lead": {
+      "main": [
+        [
+          {
+            "node": "Chamar atualizar_lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar atualizar_lead": {
+      "main": [
+        [
+          {
+            "node": "Casos pedir_humano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Casos pedir_humano": {
+      "main": [
+        [
+          {
+            "node": "Chamar pedir_humano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar pedir_humano": {
+      "main": [
+        [
+          {
+            "node": "Conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

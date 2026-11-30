@@ -1,8 +1,10 @@
 # Como funciona: Agente Terra Firme v1
 
-> Escopo até a fase 4: **webhook → filtro de segurança → deduplicação → agente de IA (com
-> ferramentas de imóveis e memória) → registro**. Ainda **não envia nada** para o WhatsApp, e os
-> workflows estão **despublicados**. O catálogo de imóveis ainda é **fake** (2 imóveis).
+> Escopo até a fase 5: **webhook → filtro de segurança → deduplicação → lead (cadastro, comandos,
+> trava humano) → agente de IA (com ferramentas de imóveis, de lead e de humano, e memória) →
+> registro**. Ainda **não envia nada** para o WhatsApp: os avisos para você ficam registrados na
+> tabela `avisos`. O fluxo principal está **despublicado**; só as sub-workflows de ferramenta estão
+> publicadas. O catálogo de imóveis ainda é **fake** (2 imóveis).
 
 Cada nó tem duas perguntas respondidas: **o que faz** e **por que existe**. No fim há um
 resumo de "perguntas de entrevista" com respostas curtas.
@@ -21,27 +23,38 @@ PRODUÇÃO (quando for publicado)
                                                                           │
                                                                 Teste de segurança? ── sim ─▶ Fim (sem IA)
                                                                           │ não
- Chat de teste ─▶ Adaptar chat ──────────────────────────────▶ Preparar entrada ─▶ É texto?
-                                                                          │ sim          │ não
-                                                                          ▼              ▼
-                                       Agente Terra Firme (modelo principal + reserva,  Resposta: só texto
-                                       memória, buscar_imoveis, ver_imovel)                    │
-                                             │ ok                │ erro                        │
-                                             ▼                   ▼                             │
-                                       Resposta da IA      Resposta de erro                    │
-                                             ▼                   │                             │
-                                   Formatar para WhatsApp        │                             │
-                                             └───────────────────┴──────▶ Registrar interação ◀┘
+ Chat de teste ─▶ Adaptar chat ──────────────────────────────▶ Preparar entrada ─▶ Carregar lead ─▶ Decidir caminho
+                                                                                                        │
+       ┌─ Trava venceu? ── sim ─▶ Aviso: bot voltou ─▶ Avisar admin (registra aviso) ◀── ramo à parte ─┤
+       │                                                                                               ▼
+       │   É comando? ── sim ─▶ Executar comando ─▶ Resposta do comando ─────────────────────────┐
+       │       │ não                                                                               │
+       │   Humano ativo? ── sim ─▶ Silêncio: humano ativo ─────────────────────────────────────────┤
+       │       │ não                                                                               │
+       │   Pedido explícito de pessoa? ── sim ─▶ Montar pedido ─▶ pedir_humano ─▶ Resposta fixa ───┤
+       │       │ não                                                                               │
+       │   É texto? ── não ─▶ Resposta: só texto ──────────────────────────────────────────────────┤
+       │       │ sim                                                                               │
+       │   Agente Terra Firme (principal + reserva, memória, buscar_imoveis, ver_imovel,           │
+       │                       atualizar_lead, pedir_humano)                                       │
+       │       │ ok → Resposta da IA → Formatar para WhatsApp ─────────────────────────────────────┤
+       │       │ erro → Resposta de erro ──────────────────────────────────────────────────────────┤
+       │                                                                                           ▼
+       └──────────────────────────────────────────────────────────────────────────▶ Registrar interação
 ```
 
-São quatro workflows no n8n:
+São oito workflows no n8n:
 
-| Workflow | Para quê |
-|---|---|
-| **Agente Terra Firme - v1** | O fluxo principal (acima) |
-| **TF \| tool buscar_imoveis (FAKE)** | A ferramenta de busca de imóveis, com catálogo falso de 2 imóveis |
-| **TF \| tool ver_imovel (FAKE)** | Detalhes de um imóvel pelo código (mesmo catálogo) |
-| **TF \| testes buscar_imoveis (FAKE)** | Roda 10 casos de teste contra a ferramenta e mostra PASSOU/FALHOU |
+| Workflow | Para quê | Publicado? |
+|---|---|---|
+| **Agente Terra Firme - v1** | O fluxo principal (acima) | **não** |
+| **TF \| tool buscar_imoveis (FAKE)** | A ferramenta de busca de imóveis, com catálogo falso de 2 imóveis | sim (ferramenta) |
+| **TF \| tool ver_imovel (FAKE)** | Detalhes de um imóvel pelo código (mesmo catálogo) | sim (ferramenta) |
+| **TF \| tool atualizar_lead** | Fase 5: salva o perfil do cliente e calcula se ele ficou qualificado | sim (ferramenta) |
+| **TF \| tool pedir_humano** | Fase 5: liga a trava `humano_ativo` e avisa você | sim (ferramenta) |
+| **TF \| notificar admin** | Fase 5: monta o texto do aviso e registra na tabela `avisos` | sim (chamada pelas ferramentas) |
+| **TF \| testes buscar_imoveis (FAKE)** | Roda 10 casos de teste contra a ferramenta e mostra PASSOU/FALHOU | não |
+| **TF \| testes fase 5** | Roda 14 casos contra `atualizar_lead` e `pedir_humano`, sem IA | não |
 
 ---
 
@@ -197,12 +210,14 @@ Configurações que economizam a cota de 50 requisições por dia:
   confuso fique em loop queimando a cota.
 - **Sem streaming:** a resposta chega inteira, o que é mais simples de registrar.
 
-**Prompt:** vem de `prompts/sistema-v3.md` (v1 e v2 continuam no repo, para comparar). O gerador
+**Prompt:** vem de `prompts/sistema-v4.md` (v1 a v3 continuam no repo, para comparar). O gerador
 (`n8n/gerar_workflows.py`) copia para o nó **só o texto depois da linha `=== PROMPT ===`** e troca:
 - `[[ASSISTENTE]]` pelo nome em `ASSISTENTE_NOME` (lido na hora: trocar o nome = mudar o `.env`);
 - `[[SITE]]` pelo endereço em `SITE_URL` (sem barra no final), também lido na hora;
+- `[[HORARIO]]` (fase 5) pelo horário em `HORARIO_ATENDIMENTO`, ou "não informado" se estiver vazio;
 - `[[AGORA]]` pela data e hora de Belém;
-- `[[NOME]]` pelo nome do contato.
+- `[[NOME]]` pelo nome do contato;
+- `[[LEAD]]` (fase 5) pelo resumo do perfil salvo, montado no nó "Decidir caminho".
 
 **Bug corrigido (28/11):** o cabeçalho de desenvolvedor estava indo junto para a IA.
 - **Causa:** o cabeçalho do v1 cita o marcador numa frase ("abaixo da linha `=== PROMPT ===`"), e o
@@ -256,6 +271,152 @@ Configurações que economizam a cota de 50 requisições por dia:
 - É o último nó, então o chat de teste mostra a resposta que saiu dele.
 
 **Nada disso envia WhatsApp.** O envio pela Evolution entra na fase 7.
+
+- **Desde a fase 5**, a resposta vazia (silêncio porque um humano está atendendo) é gravada como
+  `NULL` em `interacoes.resposta`. O chat de teste mostra a nota "(sem resposta: um corretor está
+  atendendo…)" só para você saber o que houve. Na fase 7, `resposta NULL` = **não enviar nada**.
+
+---
+
+## Fase 5: lead, humano e avisos
+
+A regra continua: **o que é garantia fica no código; o prompt só orienta**. Quem decide se a IA
+responde, quem pode dar comando, quando o lead está qualificado e quando o bot volta é código ou
+banco, nunca a IA.
+
+### 14. Carregar lead (Postgres)
+
+- **O que faz:** cria o lead na primeira mensagem (com o nome do WhatsApp) e devolve a linha da
+  tabela `leads`. Se a trava `humano_ativo` já venceu (`humano_ate` no passado), solta a trava **no
+  mesmo comando** e marca `trava_venceu = true`.
+- **Por que existe:** o fluxo precisa saber o estado do lead **antes** de decidir se a IA responde.
+- **Expiração "preguiçosa":** não há workflow agendado conferindo as travas. A trava é conferida
+  quando chega mensagem nova daquele número. É mais simples (nada rodando o tempo todo).
+  - **O que se perde:** se o lead nunca mais escrever, ninguém é avisado de que as 24h passaram.
+    Para este projeto, aceitável (decisão aprovada).
+- **Por que num comando só:** soltar a trava e ler o lead juntos evita a corrida de duas mensagens
+  ao mesmo tempo, uma soltando e outra lendo o estado antigo.
+
+### 15. Decidir caminho (Code)
+
+Junta a mensagem com o lead e decide, **em código**, para onde ela vai. A ordem importa:
+
+1. **Comando do admin** (`#bot on`, `#bot off`, `#status`): só vale do `ADMIN_NUMBER` ou do chat
+   de teste.
+   - O chat de teste pode porque só abre **logado no editor** do n8n. No chat, sem número, o
+     comando vale para a própria conversa.
+   - Vem **antes** da trava: mesmo com o seu número pausado (você é admin e "lead" nos testes),
+     `#bot on` funciona.
+   - `#botão` não é comando (depois de `#bot` precisa vir espaço). Um lead comum mandando
+     `#bot on` também não: vira mensagem normal.
+   - O número do comando aceita máscara: `#bot off (91) 90000-0099` vira `5591900000099`.
+2. **Trava humano:** `humano_ativo = true` → silêncio.
+3. **Pedido explícito de pessoa:** um regex **estreito** ("falar com um atendente", "quero um
+   corretor", "me chama um corretor"…). Se bater, chama `pedir_humano` direto, **sem IA**.
+   - Só em mensagens **curtas** (até 80 caracteres) e **sem negação** ("não quero falar com
+     corretor" não bate).
+   - "Tem corretor?" e "corretora de seguros" ficam de fora de propósito.
+   - O que não bate vai para a IA, que entende contexto e também pode chamar `pedir_humano`.
+   - *Por quê:* o pedido claro é atendido mesmo que o modelo falhe, e não gasta requisição.
+4. **IA**, passando por "É texto?" como antes.
+
+Também monta o **resumo do perfil** (`resumo_lead`), que vai para o prompt no marcador `[[LEAD]]`.
+- É uma linha só: "compra; casa; Bragança; até R$ 200 mil; pagamento: Minha Casa Minha Vida;
+  prazo: até 3 meses; interesse: FAKE-0001".
+- Quebras de linha que vierem do lead são removidas e os textos livres são cortados. Assim um lead
+  não consegue "escrever" uma instrução nova no prompt por meio do próprio cadastro.
+- *Por quê:* a memória guarda só 8 trocas. O perfil salvo não tem esse limite, e a IA não pergunta
+  de novo o que já sabe.
+
+### 16. Trava venceu? → Aviso: bot voltou → Avisar admin
+
+- Um **ramo à parte**, que roda **antes** dos outros (fica acima no editor; na ordem de execução v1
+  do n8n, o ramo de cima roda primeiro). Assim o "Registrar interação" continua sendo o último nó, e o
+  chat de teste mostra a resposta certa.
+- Registra o aviso "⏰ Bot voltou a atender" e a mensagem segue normalmente.
+
+### 17. É comando? → Executar comando → Resposta do comando
+
+- `#bot off`: liga a trava por `HANDOFF_EXPIRA_HORAS` (24h), motivo `manual`. Não gera aviso (foi
+  você quem pediu).
+- `#bot on`: desliga a trava. O status é recalculado pelo banco (ver "Banco", abaixo).
+- `#status`: mostra situação, status e perfil do lead.
+- Comando malformado (`#bot xyz`): responde com a ajuda dos comandos.
+- Na fase 5, a resposta do comando só fica no registro e no chat de teste. Na fase 7 ela vai para
+  o seu WhatsApp.
+
+### 18. Humano ativo? → Silêncio: humano ativo
+
+- A IA **não roda**. A mensagem só é registrada, com resposta `NULL` e ferramenta `silencio_humano`.
+- **Limitação conhecida:** como a IA não roda, essas mensagens não entram na memória. Quando o bot
+  volta, ele não sabe o que o corretor conversou. Mitigação: o perfil salvo (`[[LEAD]]`).
+
+### 19. Pedido explícito → Montar pedido direto → Chamar pedir_humano (direto) → Resposta fixa
+
+- Usa a **mesma** sub-workflow `pedir_humano` que a IA usaria, com motivo `pedido_atendente`.
+- Resposta fixa: "Claro! Um corretor da equipe vai continuar o seu atendimento por aqui." + o imóvel
+  de interesse, se houver + o horário de `HORARIO_ATENDIMENTO`, se estiver preenchido.
+- Se `pedir_humano` falhar, a resposta **não** diz que chamou o corretor: pede para mandar de novo.
+
+### 20. As duas ferramentas novas da IA
+
+| Ferramenta | Campos que a IA preenche | O que o código garante |
+|---|---|---|
+| `atualizar_lead` | finalidade, tipo_imovel, regiao, valor_min, valor_max, financiamento, prazo, imovel_interesse, quer_alerta | Valida e padroniza ("Comprar" → compra, "Minha casa minha vida" → mcmv, "fake-0001" → FAKE-0001). Valor fora da lista volta como `erro` explicando o que é aceito. Campo vazio **não apaga** o que já está salvo (merge). Interesse só acrescenta, sem repetir. `quer_alerta` só liga. Devolve `ok` + `falta_saber` (em português), para a IA escolher a próxima pergunta. |
+| `pedir_humano` | motivo (`pedido_atendente`, `visita`, `negociacao`, `fora_escopo`, `insatisfacao`), resumo | Liga a trava por 24h e registra o aviso para você. Devolve `ok`, e a IA escreve a mensagem final. |
+
+- **O telefone NÃO é preenchido pela IA.** Nas duas ferramentas ele vem do fluxo
+  (`{{ $json.telefone }}`). A IA nem vê esse campo, porque o esquema da ferramenta só tem os
+  `$fromAI()`.
+  - *Por quê:* senão, alguém poderia convencer o modelo a alterar o cadastro **de outro número**.
+  - O teste `G5` confere isso no JSON gerado.
+- **Avisos que a `atualizar_lead` gera:**
+  - "🟢 Lead qualificado": só na chamada que qualificou.
+  - "🔔 Quer ser avisado": quando a pessoa aceita deixar o perfil anotado.
+  - *Por que avisar no alerta:* senão a Clara prometeria "a equipe te chama", e ninguém ficaria
+    sabendo. É o mesmo erro corrigido na v2 ("prometer retorno que ninguém dá").
+
+### 21. Sub-workflow "TF | notificar admin" e a tabela `avisos`
+
+- Lê o lead do banco (dados sempre atuais), monta o texto pronto para o seu WhatsApp e **grava** na
+  tabela `avisos` com `status = 'simulado'`.
+- **Não há nó de envio** neste workflow, então nada sai por engano. Na fase 7 entra **um** nó de
+  envio depois de "Gravar aviso", só quando `gravado = true`, e ele marca o aviso como `enviado`.
+- **Sem aviso repetido:** cada aviso tem uma `chave_unica`, e o `INSERT … ON CONFLICT DO NOTHING` é
+  atômico (a mesma técnica da deduplicação de mensagens).
+  - `qualificado:<telefone>` e `alerta:<telefone>`: uma vez por lead.
+  - `humano:<telefone>:<início da pausa>` e `expirou:<telefone>:<início da pausa>`: uma vez por
+    pausa.
+- Para ver os avisos: `SELECT texto FROM avisos ORDER BY id DESC;`
+- A coluna `leads.notificado_em` ficou sem uso (guardava só um evento por lead). Não foi removida.
+
+Exemplo (formato exato do código; número e nome ilustrativos):
+
+```
+🙋 *Pedido de atendimento humano*
+📱 5591999998888 (Maria)
+Motivo: visita
+Resumo: Quer visitar a FAKE-0001 no sábado de manhã.
+Perfil: compra; casa; Bragança, Centro; até R$ 200 mil; pagamento: Minha Casa Minha Vida; prazo: até 3 meses; interesse: FAKE-0001
+Bot pausado até 01/12 às 21:00. Para devolver: #bot on 5591999998888
+https://wa.me/5591999998888
+```
+
+### 22. Banco: quem calcula o status (`sql/002_fase5.sql`)
+
+- **`lead_faltam(lead)`**: a **única** fonte da regra de "qualificado". Falta algo enquanto não
+  houver finalidade, região, valor máximo, prazo e, se for compra, a forma de pagamento. A
+  ferramenta devolve essa lista para a IA, e o gatilho usa a mesma lista.
+- **Gatilho `leads_calcula_status`**: em **qualquer** INSERT ou UPDATE, o banco recalcula o status.
+  - O status vira `em_atendimento_humano` se a trava está ligada; `qualificado` se já qualificou;
+    `em_qualificacao` se há algum dado; e `novo` se não há nenhum.
+  - `qualificado_em` é gravado **uma vez**.
+  - `sem_perfil` e `encerrado` (status manuais) ficam como estão.
+  - *Por quê:* ferramenta, comando `#bot`, expiração e SQL manual escrevem no lead. Se cada um
+    calculasse o status, cedo ou tarde dois discordariam. No banco, nunca fica incoerente.
+- **"Qualificou agora?"**: o gatilho grava `qualificado_em = now()`, e `now()` é o início da
+  transação. A ferramenta compara `qualificado_em = now()`: só é verdade na chamada que qualificou.
+  É assim que o aviso sai uma vez, e a `chave_unica` garante de novo.
 
 ---
 
@@ -334,6 +495,50 @@ Configurações que economizam a cota de 50 requisições por dia:
 - **Fora do n8n:** `node testes/tool-buscar-imoveis.test.js`. Roda o código **exato** dos nós Code
   (lido dos JSONs) com dados simulados. Cobre também `ver_imovel` (V1–V4) e confere que as duas
   ferramentas usam o mesmo catálogo.
+
+### Fase 5, offline (`node testes/fase5.test.js`)
+
+Roda o código **exato** dos nós Code, lido dos JSONs gerados, sem n8n, banco ou IA. São 67 checagens:
+- **decisão de caminho:** comandos, quem pode comandar, trava;
+- **pedido explícito:** 8 frases que devem acionar e 7 que **não** devem;
+- **resumo do lead para o prompt;**
+- **validação** de `atualizar_lead` e `pedir_humano`;
+- **texto e chave** de cada aviso;
+- **respostas fixas;**
+- **ligação das peças:** inclusive "o telefone das ferramentas não vem da IA" e "nenhum workflow
+  tem nó de envio".
+
+### Fase 5, integrado e sem IA (`bash testes/rodar-testes-fase5.sh`, no WSL)
+
+Sobe um n8n **descartável**, roda T1–T10, S0–S9, os casos A1–A12/P1–P2 das ferramentas (workflow
+"TF | testes fase 5") e cenários pelo **webhook** (o mesmo caminho do WhatsApp):
+- pedido direto;
+- silêncio com a trava ligada;
+- `#bot` mandado por um lead comum (não vale);
+- `#status`, `#bot on`, `#bot off` com máscara e `#bot xyz` mandados pelo admin;
+- trava vencida, com aviso único.
+
+**Por que não gasta IA, com certeza:**
+- O descartável recebe uma credencial **falsa** do OpenRouter, com chave inventada e URL
+  `http://127.0.0.1:9`, onde nada escuta. A credencial existe só porque o n8n se recusa a publicar
+  um fluxo cuja credencial não existe.
+- Nenhum cenário passa pelo agente: os textos vão para comando, silêncio ou pedido direto, e o
+  resto é áudio.
+- No fim, o script conta as execuções dos nós de modelo: tem que dar **0**.
+
+**Dados:**
+- Usa o banco real, com um lead **falso** (`5591900000099`, permitido só no descartável) e
+  telefones `teste-f5-*`.
+- Apaga tudo o que criou no fim.
+
+**Rodada de 30/11/2026: tudo passou, 0 chamadas ao OpenRouter.**
+- T1–T10: 10/10.
+- S0–S9, incluindo o S8: 20/20.
+- A1–A12 e P1–P2: 14/14, mais 4 checagens do estado no banco.
+- Webhook (R1, H1–H4, C0–C4): 15/15 checagens.
+- Nenhuma execução terminou com erro.
+- A 1ª tentativa foi interrompida por falta de memória no WSL. A rodada que valeu foi feita com o
+  container do scraper parado temporariamente, com OK do usuário.
 
 ### IA de ponta a ponta (fumaça) ⚠️ gasta requisições
 
@@ -486,7 +691,7 @@ respondidas pelo Nemotron (principal), sem reserva, em cerca de 6 requisições.
 
 **Fase 4 fechada** com este reteste (aprovada pelo usuário).
 
-### Ideias para o prompt v4 (não aplicar agora)
+### Ideias para o prompt v4 (aplicadas na v4, ver "Prompt: v3 → v4")
 
 - **(a) Pontuação na regra do erro:** falta o ponto final antes de "Não prometa retorno." Hoje a
   frase fica "…ver os imóveis no site: [[SITE]] Não prometa retorno." Deve ficar "…[[SITE]]. Não
@@ -514,6 +719,37 @@ Na msg 3, a IA escreveu "2 vagas de garagem coberta". O catálogo tem `vagas: 2`
 
 ---
 
+## Prompt: v3 → v4
+
+A v4 (`prompts/sistema-v4.md`) nasceu na fase 5. O usuário revisou o rascunho com o Claude e o aprovou
+sem mudanças, com um único ajuste: o horário de atendimento virou configuração. Ela faz duas coisas:
+1. ensina **quando** usar as ferramentas novas;
+2. aplica as 4 ideias anotadas no reteste da v3.
+
+O **como** preencher cada campo ("mês que vem" = `ate_3_meses`) fica na descrição de cada campo da
+ferramenta, não no prompt. **O prompt diz quando; a ferramenta diz como.**
+
+| Mudança | O que a v4 faz | Por quê |
+|---|---|---|
+| **Objetivo** | Itens novos: salvar o perfil e passar para um corretor quando for a hora. | A IA precisa saber que essas tarefas fazem parte do trabalho dela, e não são exceções. |
+| **Seção "Salvar o perfil" (`atualizar_lead`)** | Chamar quando a pessoa disser algo novo, **todos os dados de uma vez**, no máximo **uma vez por mensagem**. Só o que ela disse de fato ("casa em Bragança" não diz se é compra). Interesse = pediu detalhes, gostou, quer visitar ou negociar; aparecer numa lista não conta. Salvar em silêncio, sem "anotei!" a cada mensagem. | **Cota:** cada chamada de ferramenta gasta mais 1 requisição das 50. **Dado limpo:** dado errado no CRM é pior que dado faltando. **Tom:** "anotei!" em toda mensagem soa como formulário. |
+| **Seção "Chamar um corretor" (`pedir_humano`)** | A lista de quando chamar, com o motivo de cada caso. A lista do que **não** é motivo: perguntar de financiamento, preço ou detalhes. Na dúvida, **perguntar** antes. Depois de chamar, **uma** mensagem final, sem novas perguntas. | O erro caro aqui é passar para humano sem precisar, porque o bot fica **mudo por 24h**. "Na dúvida, pergunte" troca esse erro caro por uma pergunta barata. Sem novas perguntas porque a pessoa responderia e o bot já estaria calado. |
+| **Confirmação natural (ideia c)** | "Já passei pro corretor que seu interesse é a casa *FAKE-0001*, no Centro de Bragança." Nada de "Interesse confirmado:". | O rótulo soava como recibo de sistema. |
+| **Busca vazia: link sempre (ideia b)** | "…e **sempre** inclua o link do site", e depois ofereça deixar o perfil anotado. | No reteste da v3, o modelo pulou o link porque a regra dizia "ou". A busca vazia também é o momento natural de oferecer o alerta. |
+| **Erro de ferramenta (ideia a)** | Ponto final antes de "Não prometa…". Agora **oferece** um corretor e só chama se a pessoa aceitar. | Agora existe um corretor de verdade para chamar. Mas chamar sozinho num erro passageiro calaria o bot por 24h: a decisão é da pessoa. |
+| **Fora do tema: 3 exemplos (ideia d)** | Três frases bem diferentes, "só inspiração, não copie". | Com um exemplo só, o modelo copiou ao pé da letra. |
+| **"Nunca diga que anotou, salvou ou avisou se a ferramenta não confirmou"** | Regra nova. | Com ferramentas que **escrevem**, o risco novo é a IA dizer que fez algo que falhou. |
+| **Horário configurável (`[[HORARIO]]`)** | Vem de `HORARIO_ATENDIMENTO`. É o **único** horário que ela pode citar, e só quando útil. Se estiver vazio, não cita. Nunca promete tempo de resposta ("já já te respondem"). | O horário é fato da empresa: muda por cliente, então fica em configuração, como o nome e o site. Prometer tempo de resposta seria prometer pelo corretor. |
+| **Perfil salvo no contexto (`[[LEAD]]`)** | "Perfil já salvo deste cliente: …", e a regra de não perguntar o que já está ali. | A memória tem 8 trocas; o cadastro não tem limite. |
+
+**Como explicar em 30 segundos:** "Na v4 a IA ganhou duas ferramentas que **mudam** coisas: salvar o
+cadastro e chamar um corretor. O prompt diz quando usar cada uma e, principalmente, quando **não**
+usar, porque chamar humano à toa cala o bot por 24h. As garantias continuam no código: o telefone
+não vem da IA, o banco calcula quem está qualificado, a trava é conferida antes da IA e o pedido
+explícito de 'quero um atendente' nem passa por ela."
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**
@@ -538,6 +774,19 @@ proíbe citar imóvel que a ferramenta não devolveu.
 **Por que um catálogo fake no mesmo formato do site?**
 Para construir e testar tudo antes do site estar pronto, trocando depois **um único nó**. É o
 princípio de depender de um **contrato** (o formato do JSON), não de uma implementação.
+
+**Como o bot "sabe" que um humano assumiu?**
+Não sabe, e nem precisa saber. Um nó antes da IA confere `humano_ativo` e `humano_ate` no banco. Se
+a trava está ligada, a IA nem é chamada. A trava expira em 24h, e você pode devolver antes com
+`#bot on`.
+
+**Como evita aviso duplicado?**
+Cada aviso tem uma chave única (ex.: `qualificado:<telefone>`), e o `INSERT … ON CONFLICT DO
+NOTHING` é atômico. Pode chamar dez vezes: só um aviso é gravado.
+
+**Por que a IA não preenche o telefone nas ferramentas?**
+Porque o telefone define **de quem** é o cadastro. Se viesse da IA, uma mensagem maliciosa poderia
+fazê-la alterar o lead de outra pessoa. O fluxo preenche o telefone, e a IA nem vê esse campo.
 
 **Como você testou sem arriscar os leads reais?**
 Payloads falsos, gerados dentro do próprio workflow e passando pelo **mesmo** filtro da produção. O

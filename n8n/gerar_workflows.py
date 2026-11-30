@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v1.md.
+O prompt do agente vem de prompts/sistema-v4.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -16,6 +16,14 @@ WF_MAIN = "TFagenteV1Principal"
 WF_TOOL = "TFtoolBuscarImoveis"
 WF_VER = "TFtoolVerImovel"
 WF_TOOLTEST = "TFtestesBuscaImoveis"
+# fase 5
+WF_ATUALIZAR = "TFtoolAtualizarLead"
+WF_PEDIR = "TFtoolPedirHumano"
+WF_NOTIFICAR = "TFnotificarAdmin"
+WF_TESTES5 = "TFtestesFase5"
+NOME_ATUALIZAR = "TF | tool atualizar_lead"
+NOME_PEDIR = "TF | tool pedir_humano"
+NOME_NOTIFICAR = "TF | notificar admin"
 SETTINGS = {"executionOrder": "v1", "timezone": "America/Belem",
             "callerPolicy": "workflowsFromSameOwner"}
 
@@ -387,12 +395,16 @@ def modelo(name, env_var, pos):
             "timeout": 60000}},
         credentials=CRED_OR)
 
-def ferramenta(name, wf_id, wf_name, pos, descricao, campos):
+def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
     """Ferramenta da IA = sub-workflow. A IA preenche cada campo via $fromAI();
-    o código da sub-workflow valida e filtra."""
+    o código da sub-workflow valida e filtra.
+    fixos: campos preenchidos pelo FLUXO, nunca pela IA (ex.: o telefone do lead).
+    A IA nem vê esses campos: o esquema da ferramenta só tem os $fromAI()."""
     valores = {n: "={{ $fromAI('%s', `%s`, '%s') }}" % (n, d, t) for n, t, d in campos}
+    valores.update({n: expr for n, expr in fixos})
     schema = [{"id": n, "displayName": n, "required": False, "defaultMatch": False, "display": True,
-               "canBeUsedToMatch": True, "type": t, "removed": False} for n, t, _ in campos]
+               "canBeUsedToMatch": True, "type": t, "removed": False}
+              for n, t in [(n, t) for n, t, _ in campos] + [(n, "string") for n, _ in fixos]]
     return node(name, "@n8n/n8n-nodes-langchain.toolWorkflow", 2.2, pos, {
         "description": descricao,
         "source": "database",
@@ -401,15 +413,18 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v3.md"
+PROMPT_VERSAO = "sistema-v4.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
 MARCADORES = {
     "[[ASSISTENTE]]": "{{ $env.ASSISTENTE_NOME || 'Clara' }}",
     "[[SITE]]": "{{ ($env.SITE_URL || '').replace(/\\/$/, '') }}",
+    "[[HORARIO]]": "{{ ($env.HORARIO_ATENDIMENTO || '').trim() || 'não informado' }}",
     "[[AGORA]]": "{{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}",
     "[[NOME]]": "{{ $json.nome || 'não informado' }}",
+    # Resumo do perfil salvo em leads, montado em código pelo nó "Decidir caminho".
+    "[[LEAD]]": "{{ $json.resumo_lead || 'nada salvo ainda' }}",
 }
 
 def corpo_do_prompt(texto):
@@ -495,14 +510,493 @@ return { json: {
 """
 
 SQL_LOG = """INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)
-VALUES ($1, NULLIF($2, ''), $3, $4, string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))
-RETURNING id AS interacao_id, resposta AS output;"""
+VALUES ($1, NULLIF($2, ''), $3, NULLIF($4, ''), string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))
+RETURNING id AS interacao_id,
+  -- resposta NULL = silêncio (humano atendendo). Só o chat de teste mostra esta nota;
+  -- no WhatsApp (fase 7) resposta NULL significa "não enviar nada".
+  COALESCE(resposta, '(sem resposta: um corretor está atendendo este número e a IA ficou em silêncio)') AS output;"""
 
 # Parâmetros em LISTA: o Postgres recebe cada valor separado (sem risco de SQL injection
 # e sem quebrar quando o texto tem vírgula).
 LOG_PARAMS = ("={{ [ $('Preparar entrada').item.json.telefone, $json.modelo || '', "
               "$('Preparar entrada').item.json.texto, $json.output, ($json.tools || []).join(','), "
               "Date.now() - $('Preparar entrada').item.json.inicio_ms, $json.erro || '' ] }}")
+
+# ---------------------------------------------------------------- fase 5: lead, humano, avisos
+# Rótulos e formatação usados em VÁRIOS nós (resumo do lead no prompt, avisos, #status).
+# Um texto só, colado no começo de cada nó que precisa: mudou aqui, muda em todos.
+JS_COMUM = r"""// ---- comum (gerado por n8n/gerar_workflows.py: o mesmo bloco em vários nós) ----
+const ROTULO = {
+  finalidade: { compra: 'compra', aluguel: 'aluguel', temporada: 'temporada' },
+  tipo: { casa: 'casa', apartamento: 'apartamento', casa_praia: 'casa de praia', lote_loteamento: 'lote',
+          ponto_comercial: 'ponto comercial', sitio: 'sítio' },
+  pagamento: { a_vista: 'à vista', financiamento: 'financiamento bancário', mcmv: 'Minha Casa Minha Vida',
+               consorcio: 'consórcio', nao_sabe: 'ainda não sabe' },
+  prazo: { imediato: 'imediato', ate_3_meses: 'até 3 meses', '3_a_6_meses': 'de 3 a 6 meses',
+           mais_6_meses: 'mais de 6 meses', sem_prazo: 'sem pressa' },
+  motivo: { pedido_atendente: 'pediu atendente', visita: 'visita', negociacao: 'negociação',
+            fora_escopo: 'fora do escopo do bot', insatisfacao: 'insatisfação',
+            erro_catalogo: 'erro no catálogo', manual: 'pausa manual (#bot off)' },
+};
+function dinheiro(v) {
+  const n = Math.round(Number(v));
+  if (n >= 1000000 && n % 100000 === 0) { const m = n / 1000000; return `R$ ${String(m).replace('.', ',')} ${m < 2 ? 'milhão' : 'milhões'}`; }
+  if (n >= 1000 && n % 1000 === 0) return `R$ ${n / 1000} mil`;
+  return 'R$ ' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+function faixaValor(min, max) {
+  const a = Number(min) > 0 ? dinheiro(min) : null;
+  const b = Number(max) > 0 ? dinheiro(max) : null;
+  if (a && b) return `entre ${a} e ${b}`;
+  if (b) return `até ${b}`;
+  if (a) return `a partir de ${a}`;
+  return null;
+}
+function dataHora(d) {   // "01/12 às 21:30", no fuso de Belém
+  if (!d) return '';
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit',
+    hour: '2-digit', minute: '2-digit' }).format(new Date(d)).replace(', ', ' às ');
+}
+function limpo(s, max) {   // uma linha só, sem quebras: texto do lead nunca "vira" instrução nova
+  return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+function resumoPerfil(l) {
+  if (!l) return 'nada salvo ainda';
+  const p = [];
+  if (l.finalidade) p.push(ROTULO.finalidade[l.finalidade] || l.finalidade);
+  if (l.tipo_imovel) p.push(ROTULO.tipo[l.tipo_imovel] || l.tipo_imovel);
+  if (l.regiao) p.push(limpo(l.regiao, 60));
+  const f = faixaValor(l.valor_min, l.valor_max);
+  if (f) p.push(f);
+  if (l.financiamento) p.push('pagamento: ' + (ROTULO.pagamento[l.financiamento] || l.financiamento));
+  if (l.prazo) p.push('prazo: ' + (ROTULO.prazo[l.prazo] || l.prazo));
+  const interesse = (l.imoveis_interesse || []).filter(Boolean);
+  if (interesse.length) p.push('interesse: ' + interesse.join(', '));
+  if (l.quer_alerta === true) p.push('pediu para ser avisado de novidades');
+  return p.length ? p.join('; ') : 'nada salvo ainda';
+}
+// Número digitado num comando -> forma canônica (55 + DDD + 9 + número).
+function canonico(d) {
+  d = String(d ?? '').replace(/\D/g, '');
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return /^55\d{2}[6-9]\d{7}$/.test(d) ? d.slice(0, 4) + '9' + d.slice(4) : d;
+}
+// ---- fim do bloco comum ----
+"""
+
+# Garante o lead e já solta a trava vencida (expiração "preguiçosa": sem workflow agendado,
+# a trava é conferida quando chega mensagem nova). Tudo num comando só, sem corrida.
+# O status é recalculado pelo gatilho leads_calcula_status (sql/002_fase5.sql).
+SQL_CARREGAR_LEAD = """WITH novo AS (
+  INSERT INTO leads (telefone, nome) VALUES ($1, NULLIF($2, ''))
+  ON CONFLICT (telefone) DO NOTHING
+  RETURNING *
+), venceu AS (
+  UPDATE leads SET humano_ativo = false
+   WHERE telefone = $1 AND humano_ativo AND humano_ate IS NOT NULL AND humano_ate <= now()
+     AND NOT EXISTS (SELECT 1 FROM novo)
+  RETURNING *
+)
+SELECT n.*, false AS trava_venceu FROM novo n
+UNION ALL
+SELECT v.*, true FROM venceu v
+UNION ALL
+SELECT l.*, false FROM leads l
+ WHERE l.telefone = $1 AND NOT EXISTS (SELECT 1 FROM novo) AND NOT EXISTS (SELECT 1 FROM venceu);"""
+
+JS_DECIDIR = r"""// DECIDIR CAMINHO: junta a mensagem com o lead e decide, em CÓDIGO, para onde ela vai.
+// Ordem: 1) comando do admin  2) trava humano_ativo  3) pedido explícito de pessoa  4) IA.
+""" + JS_COMUM + r"""
+const e = $('Preparar entrada').item.json;   // a mensagem
+const lead = $json;                          // a linha de leads (nó "Carregar lead")
+const texto = String(e.texto ?? '').trim();
+const tel = String(e.telefone);
+
+// 1) Comando: só do ADMIN_NUMBER ou do chat de teste (que só abre logado no editor do n8n).
+//    "#botão" não é comando: depois de #bot/#status precisa vir espaço ou o fim.
+const admin = canonico($env.ADMIN_NUMBER);
+const podeComandar = (admin !== '' && tel === admin) || tel.startsWith('teste-');
+let comando = null;
+if (podeComandar && /^#(bot|status)(\s|$)/i.test(texto)) {
+  const alvoDe = num => (num && num.replace(/\D/g, '') ? canonico(num) : tel);  // sem número = este
+  const b = texto.match(/^#bot\s+(on|off)(?:\s+([\d\s()+.-]+))?$/i);
+  const s = texto.match(/^#status(?:\s+([\d\s()+.-]+))?$/i);
+  if (b) comando = { acao: b[1].toLowerCase(), alvo: alvoDe(b[2]) };
+  else if (s) comando = { acao: 'status', alvo: alvoDe(s[1]) };
+  else comando = { acao: 'ajuda', alvo: tel };
+}
+
+// 2) Trava: "Carregar lead" já soltou a trava vencida, então humano_ativo aqui é atual.
+const silenciar = !comando && lead.humano_ativo === true;
+
+// 3) Pedido EXPLÍCITO e CURTO de falar com uma pessoa. Lista estreita de propósito:
+//    frases indiretas ou com negação ficam com a IA, que entende o contexto.
+const n = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const PEDIDO = [
+  /\b(falar|conversar)\s+com\s+(um|uma|o|a|algum|alguma)?\s*(atendente|corretor|corretora|pessoa|humano|alguem)\b(?!\s+de\s+seguro)/,
+  /\b(quero|queria|preciso|gostaria\s+de)\s+(de\s+)?(um|uma|o|a)?\s*(atendente|corretor|corretora|atendimento\s+humano)\b(?!\s+de\s+seguro)/,
+  /\b(me\s+passa|me\s+chama|chama|chame)\s+(um|uma|o|a)?\s*(atendente|corretor|corretora)\b/,
+];
+const negacao = /\b(nao|nem|sem|nunca)\b/.test(n);
+const pedidoExplicito = !comando && !silenciar && n.length <= 80 && !negacao && PEDIDO.some(r => r.test(n));
+
+return { json: {
+  telefone: tel, nome: e.nome, tipo_msg: e.tipo_msg, texto, inicio_ms: e.inicio_ms,
+  resumo_lead: resumoPerfil(lead),          // vai para o prompt ([[LEAD]])
+  e_comando: comando !== null,
+  comando: comando ?? { acao: '', alvo: '' },
+  silenciar,
+  pedido_explicito: pedidoExplicito,
+  trava_venceu: lead.trava_venceu === true,
+} };
+"""
+
+# Comandos do admin: on/off mudam a trava; status/ajuda só leem. "antes" é a linha como
+# estava ANTES deste comando (o SELECT final enxerga o banco de antes do UPDATE).
+SQL_COMANDO = """WITH cmd AS (SELECT $1::text AS acao, $2::text AS alvo, $3::int AS horas),
+mudou AS (
+  UPDATE leads l SET
+    humano_ativo  = (c.acao = 'off'),
+    humano_motivo = CASE WHEN c.acao = 'off' THEN 'manual' ELSE l.humano_motivo END,
+    humano_desde  = CASE WHEN c.acao = 'off' THEN now() ELSE l.humano_desde END,
+    humano_ate    = CASE WHEN c.acao = 'off' THEN now() + make_interval(hours => c.horas) ELSE l.humano_ate END
+  FROM cmd c WHERE l.telefone = c.alvo AND c.acao IN ('on', 'off')
+  RETURNING l.*
+)
+SELECT c.acao, c.alvo, to_jsonb(m) AS depois, to_jsonb(a) AS antes
+FROM cmd c LEFT JOIN mudou m ON true LEFT JOIN leads a ON a.telefone = c.alvo;"""
+
+JS_RESPOSTA_COMANDO = r"""// Resposta do comando do admin (vai para o registro e aparece no chat de teste).
+""" + JS_COMUM + r"""
+const r = $json;
+const a = r.antes;      // lead antes do comando (null = não existe)
+const d = r.depois;     // lead depois (só em on/off)
+const estado = l => (l.humano_ativo ? `pausado (corretor atendendo) até ${dataHora(l.humano_ate)}` : 'bot atendendo');
+let out;
+if (r.acao === 'ajuda') {
+  out = 'Comandos: #bot on [número] (devolve ao bot), #bot off [número] (pausa o bot), #status [número]. Sem número, vale para este próprio número.';
+} else if (!a) {
+  out = `Não encontrei o lead ${r.alvo}.`;
+} else if (r.acao === 'status') {
+  out = `📋 ${r.alvo}${a.nome ? ' (' + limpo(a.nome, 40) + ')' : ''}\nSituação: ${estado(a)}\nStatus: ${a.status}\nPerfil: ${resumoPerfil(a)}`;
+} else if (r.acao === 'on') {
+  out = `✅ Bot reativado para ${r.alvo}.` + (a.humano_ativo ? '' : ' (ele já estava atendendo)');
+} else {
+  out = `⏸️ Bot pausado para ${r.alvo} até ${dataHora(d?.humano_ate)}. Para devolver: #bot on ${r.alvo}`;
+}
+return { json: { output: out, tools: ['comando'], modelo: '', erro: null } };
+"""
+
+JS_SILENCIO = r"""// Humano no controle: a IA NÃO responde. Só registra (resposta vazia = nada a enviar).
+// A checagem é aqui, no fluxo, e não no prompt: não depende da IA "lembrar" de ficar quieta.
+return { json: { output: '', tools: ['silencio_humano'], modelo: '', erro: null } };
+"""
+
+JS_PEDIDO_DIRETO = r"""// Pedido explícito de pessoa: chama a MESMA ferramenta pedir_humano que a IA usaria,
+// mas sem gastar requisição de IA.
+""" + JS_COMUM + r"""
+return { json: {
+  telefone: $json.telefone,
+  motivo: 'pedido_atendente',
+  resumo: `Pediu direto para falar com uma pessoa: "${limpo($json.texto, 200)}"`,
+} };
+"""
+
+JS_RESPOSTA_DIRETA = r"""// Mensagem fixa depois do pedido explícito (sem IA). Confirma o imóvel de interesse,
+// se houver, e o horário configurado. Não promete tempo de resposta.
+const r = $json;
+if (r.ok !== true) {
+  const msg = r.erro ?? r.error?.message ?? r.error ?? 'pedir_humano falhou';
+  return { json: {
+    output: 'Desculpe, não consegui chamar um corretor agora. Pode me mandar a mensagem de novo daqui a alguns minutos?',
+    tools: ['pedir_humano_direto'], modelo: '', erro: String(typeof msg === 'string' ? msg : JSON.stringify(msg)).slice(0, 500),
+  } };
+}
+const cod = (r.imoveis_interesse || []).slice(-1)[0];
+const horario = String($env.HORARIO_ATENDIMENTO || '').trim();
+let t = 'Claro! Um corretor da equipe vai continuar o seu atendimento por aqui.';
+if (cod) t += ` Já passei pra ele o seu interesse no imóvel *${cod}*.`;
+if (horario) t += ` Nosso horário de atendimento é ${horario}.`;
+return { json: { output: t, tools: ['pedir_humano_direto'], modelo: '', erro: null } };
+"""
+
+# ---- sub-workflow: tool atualizar_lead
+JS_VALIDAR_LEAD = r"""// VALIDAR: a IA preenche os campos; o CÓDIGO confere e padroniza antes de gravar.
+// Valor inválido volta como "erro" explicando o que é aceito, para a IA corrigir.
+// O telefone NÃO vem da IA: o fluxo principal preenche (a IA não vê esse campo).
+const p = $json;
+const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+const tem = v => v !== null && v !== undefined && String(v).trim() !== '';
+const erro = m => ({ json: { valido: false, erro: m } });
+
+const FINALIDADE = { compra: 'compra', comprar: 'compra', venda: 'compra', aluguel: 'aluguel', alugar: 'aluguel',
+  locacao: 'aluguel', temporada: 'temporada' };
+const TIPO = { casa: 'casa', apartamento: 'apartamento', apto: 'apartamento', 'casa de praia': 'casa_praia',
+  casa_praia: 'casa_praia', lote: 'lote_loteamento', terreno: 'lote_loteamento', lote_loteamento: 'lote_loteamento',
+  'ponto comercial': 'ponto_comercial', ponto_comercial: 'ponto_comercial', sitio: 'sitio', chacara: 'sitio' };
+const PAGAMENTO = { a_vista: 'a_vista', 'a vista': 'a_vista', avista: 'a_vista', financiamento: 'financiamento',
+  financiado: 'financiamento', 'financiamento bancario': 'financiamento', mcmv: 'mcmv',
+  'minha casa minha vida': 'mcmv', consorcio: 'consorcio', nao_sabe: 'nao_sabe', 'nao sabe': 'nao_sabe', 'nao sei': 'nao_sabe' };
+const PRAZO = { imediato: 'imediato', ate_3_meses: 'ate_3_meses', '3_a_6_meses': '3_a_6_meses',
+  mais_6_meses: 'mais_6_meses', sem_prazo: 'sem_prazo' };
+
+const telefone = String(p.telefone ?? '').trim();
+if (!telefone) return erro('telefone ausente (falha do fluxo, não da conversa)');
+
+function escolhe(campo, mapa, aceitos) {
+  if (!tem(p[campo])) return { v: '' };
+  const v = mapa[norm(p[campo])];
+  return v ? { v } : { e: `${campo}: valor inválido ("${String(p[campo]).slice(0, 40)}"). Use ${aceitos}` };
+}
+function valor(campo) {
+  if (!tem(p[campo])) return { v: '' };
+  const n = Number(p[campo]);
+  if (!Number.isFinite(n) || n < 0) return { e: `${campo}: valor inválido. Use número inteiro em reais (200 mil = 200000), ou 0 se não disse` };
+  return { v: n === 0 ? '' : String(Math.round(n)) };
+}
+const c = {
+  finalidade: escolhe('finalidade', FINALIDADE, 'compra, aluguel ou temporada'),
+  tipo_imovel: escolhe('tipo_imovel', TIPO, 'casa, apartamento, casa de praia, lote, ponto comercial ou sitio'),
+  financiamento: escolhe('financiamento', PAGAMENTO, 'a_vista, financiamento, mcmv, consorcio ou nao_sabe'),
+  prazo: escolhe('prazo', PRAZO, 'imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo'),
+  valor_min: valor('valor_min'),
+  valor_max: valor('valor_max'),
+};
+for (const x of Object.values(c)) if (x.e) return erro(x.e);
+if (c.valor_min.v && c.valor_max.v && Number(c.valor_min.v) > Number(c.valor_max.v)) {
+  return erro('valor_min maior que valor_max: confira os valores');
+}
+let interesse = '';
+if (tem(p.imovel_interesse)) {
+  interesse = String(p.imovel_interesse).trim().toUpperCase();
+  if (!/^[A-Z]{2,10}-\d{1,6}$/.test(interesse)) {
+    return erro('imovel_interesse: código inválido. Use o código exatamente como veio da busca (ex.: FAKE-0001)');
+  }
+}
+return { json: {
+  valido: true, telefone,
+  finalidade: c.finalidade.v, tipo_imovel: c.tipo_imovel.v,
+  regiao: tem(p.regiao) ? String(p.regiao).replace(/\s+/g, ' ').trim().slice(0, 80) : '',
+  valor_min: c.valor_min.v, valor_max: c.valor_max.v,
+  financiamento: c.financiamento.v, prazo: c.prazo.v,
+  imovel_interesse: interesse,
+  quer_alerta: p.quer_alerta === true || norm(p.quer_alerta) === 'true',
+} };
+"""
+
+# Upsert com MERGE: campo vazio ('') vira NULL e o COALESCE mantém o que já estava salvo.
+# Interesse só acrescenta (sem repetir); quer_alerta só liga. Status e qualificado_em vêm do
+# gatilho do banco. qualificou_agora: qualificado_em = now() só na transação que qualificou.
+SQL_SALVAR_LEAD = """INSERT INTO leads AS l (telefone, finalidade, tipo_imovel, regiao, valor_min, valor_max,
+                        financiamento, prazo, imoveis_interesse, quer_alerta)
+VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, '')::numeric,
+        NULLIF($6, '')::numeric, NULLIF($7, ''), NULLIF($8, ''),
+        CASE WHEN $9::text = '' THEN '{}'::text[] ELSE ARRAY[$9::text] END, $10::boolean)
+ON CONFLICT (telefone) DO UPDATE SET
+  finalidade    = COALESCE(EXCLUDED.finalidade, l.finalidade),
+  tipo_imovel   = COALESCE(EXCLUDED.tipo_imovel, l.tipo_imovel),
+  regiao        = COALESCE(EXCLUDED.regiao, l.regiao),
+  valor_min     = COALESCE(EXCLUDED.valor_min, l.valor_min),
+  valor_max     = COALESCE(EXCLUDED.valor_max, l.valor_max),
+  financiamento = COALESCE(EXCLUDED.financiamento, l.financiamento),
+  prazo         = COALESCE(EXCLUDED.prazo, l.prazo),
+  imoveis_interesse = CASE WHEN $9::text = '' OR $9::text = ANY (l.imoveis_interesse) THEN l.imoveis_interesse
+                           ELSE l.imoveis_interesse || $9::text END,
+  quer_alerta   = l.quer_alerta OR EXCLUDED.quer_alerta
+RETURNING l.telefone, l.status, lead_faltam(l) AS faltam, (l.qualificado_em = now()) AS qualificou_agora;"""
+
+SALVAR_PARAMS = ("={{ [ $json.telefone, $json.finalidade, $json.tipo_imovel, $json.regiao, $json.valor_min, "
+                 "$json.valor_max, $json.financiamento, $json.prazo, $json.imovel_interesse, String($json.quer_alerta) ] }}")
+
+JS_MONTAR_RETORNO_LEAD = r"""// O que volta para a IA: ok + o que ainda falta saber (ajuda a escolher a próxima pergunta).
+// E quais avisos gerar: "lead qualificado" (só na chamada que qualificou) e "quer alerta".
+const r = $json;
+const v = $('Validar').first().json;
+if (r.error || !r.telefone) {
+  const msg = typeof r.error === 'string' ? r.error : (r.error?.message ?? 'erro ao salvar');
+  return { json: { avisos: [], retorno: { erro: 'não consegui salvar: ' + String(msg).slice(0, 200) } } };
+}
+const FALTA = { finalidade: 'se é compra, aluguel ou temporada', regiao: 'cidade ou bairro', valor: 'faixa de valor',
+  pagamento: 'forma de pagamento', prazo: 'para quando precisa' };
+const avisos = [];
+if (r.qualificou_agora === true) avisos.push('lead_qualificado');
+if (v.quer_alerta === true) avisos.push('quer_alerta');      // repetido? a chave_unica do aviso barra
+return { json: {
+  telefone: r.telefone, avisos,
+  retorno: { ok: true, falta_saber: (r.faltam || []).map(f => FALTA[f] || f) },
+} };
+"""
+
+JS_SEPARAR_AVISOS = r"""// Um item por aviso: o "notificar admin" roda uma vez para cada.
+const m = $('Montar retorno').first().json;
+return m.avisos.map(tipo => ({ json: { telefone: m.telefone, tipo, resumo: '' } }));
+"""
+
+JS_DEVOLVER_LEAD = r"""// Último nó = resposta da ferramenta para a IA.
+return [{ json: $('Montar retorno').first().json.retorno }];
+"""
+
+JS_DEVOLVER_ERRO = r"""// Valor inválido: a IA recebe o erro e pode corrigir a chamada.
+return [{ json: { erro: $json.erro } }];
+"""
+
+# ---- sub-workflow: tool pedir_humano
+JS_VALIDAR_HUMANO = r"""// VALIDAR o pedido de humano. O telefone vem do fluxo, não da IA.
+const p = $json;
+const MOTIVOS = ['pedido_atendente', 'visita', 'negociacao', 'fora_escopo', 'insatisfacao'];
+const telefone = String(p.telefone ?? '').trim();
+if (!telefone) return { json: { valido: false, erro: 'telefone ausente (falha do fluxo, não da conversa)' } };
+const motivo = String(p.motivo ?? '').trim().toLowerCase();
+if (!MOTIVOS.includes(motivo)) return { json: { valido: false, erro: `motivo inválido: use ${MOTIVOS.join(', ')}` } };
+const resumo = String(p.resumo ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) || '(sem resumo)';
+return { json: { valido: true, telefone, motivo, resumo } };
+"""
+
+# Liga a trava: a partir daqui o fluxo principal silencia este número até humano_ate.
+SQL_LIGAR_TRAVA = """INSERT INTO leads AS l (telefone, humano_ativo, humano_motivo, humano_desde, humano_ate)
+VALUES ($1, true, $2, now(), now() + make_interval(hours => $3::int))
+ON CONFLICT (telefone) DO UPDATE SET
+  humano_ativo = true, humano_motivo = EXCLUDED.humano_motivo,
+  humano_desde = EXCLUDED.humano_desde, humano_ate = EXCLUDED.humano_ate
+RETURNING l.telefone, l.humano_ate, l.imoveis_interesse;"""
+
+JS_AVISO_HUMANO = r"""return [{ json: { telefone: $json.telefone, tipo: 'pedido_humano', resumo: $('Validar').first().json.resumo } }];
+"""
+
+JS_DEVOLVER_HUMANO = r"""// Resposta para a IA (ou para o caminho direto): ok + o imóvel de interesse, se houver.
+const t = $('Ligar trava').first().json;
+return [{ json: {
+  ok: true,
+  mensagem: 'Corretor avisado. Escreva agora UMA mensagem final de despedida, sem novas perguntas.',
+  imoveis_interesse: t.imoveis_interesse ?? [],
+} }];
+"""
+
+# ---- sub-workflow: notificar admin
+JS_MONTAR_AVISO = r"""// MONTAR AVISO: texto pronto para o seu WhatsApp + chave que impede aviso repetido.
+// Lê o lead do banco (dados sempre atuais), em vez de confiar no que veio na chamada.
+""" + JS_COMUM + r"""
+const L = $json;
+const p = $('Chamado por outro workflow').first().json;
+const tipo = String(p.tipo ?? '');
+const tel = String(L.telefone);
+const cab = `📱 ${tel}${L.nome ? ' (' + limpo(L.nome, 40) + ')' : ''}`;
+const link = /^\d{10,15}$/.test(tel) ? `https://wa.me/${tel}` : null;   // chat de teste não tem link
+const perfil = 'Perfil: ' + resumoPerfil(L);
+const motivo = ROTULO.motivo[L.humano_motivo] || L.humano_motivo || 'sem motivo';
+const iso = d => (d ? new Date(d).toISOString() : 'sem-data');
+let linhas, chave;
+switch (tipo) {
+  case 'lead_qualificado':
+    linhas = ['🟢 *Lead qualificado*', cab, perfil, link];
+    chave = `qualificado:${tel}`;                                   // uma vez por lead
+    break;
+  case 'quer_alerta':
+    linhas = ['🔔 *Quer ser avisado quando surgir imóvel*', cab, perfil, link];
+    chave = `alerta:${tel}`;
+    break;
+  case 'pedido_humano':
+    linhas = ['🙋 *Pedido de atendimento humano*', cab, `Motivo: ${motivo}`,
+      `Resumo: ${limpo(p.resumo, 500) || '(sem resumo)'}`, perfil,
+      `Bot pausado até ${dataHora(L.humano_ate)}. Para devolver: #bot on ${tel}`, link];
+    chave = `humano:${tel}:${iso(L.humano_desde)}`;                 // uma vez por pausa
+    break;
+  case 'handoff_expirou':
+    linhas = ['⏰ *Bot voltou a atender*', cab,
+      `A pausa (${motivo}, desde ${dataHora(L.humano_desde)}) venceu sem ninguém devolver, e o lead mandou mensagem nova. O bot voltou a responder este número.`,
+      link];
+    chave = `expirou:${tel}:${iso(L.humano_desde)}`;
+    break;
+  default:
+    throw new Error(`tipo de aviso desconhecido: "${tipo}"`);
+}
+return { json: { telefone: tel, tipo, texto: linhas.filter(Boolean).join('\n'), chave_unica: chave } };
+"""
+
+# Fase 5: só REGISTRA (status 'simulado'). Não há nó de envio neste workflow.
+# Fase 7: entra um nó de envio DEPOIS deste, que marca 'enviado'.
+SQL_GRAVAR_AVISO = """WITH ins AS (
+  INSERT INTO avisos (telefone_lead, tipo, texto, chave_unica, status)
+  VALUES ($1, $2, $3, $4, 'simulado')
+  ON CONFLICT (chave_unica) DO NOTHING
+  RETURNING id
+)
+SELECT $4::text AS chave_unica, (SELECT id FROM ins) AS aviso_id, EXISTS (SELECT 1 FROM ins) AS gravado;"""
+
+# ---- testes da fase 5 (sem IA): ferramentas chamadas direto, com um telefone de teste novo
+JS_CASOS_LEAD = r"""// Casos de atualizar_lead, em SEQUÊNCIA (cada um parte do estado deixado pelo anterior).
+// Telefone "teste-f5-<hora>": novo a cada rodada, nunca um número real.
+const telefone = 'teste-f5-' + Date.now();
+const c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });
+return [
+  c('A1', 'finalidade inválida ("permuta")', 'erro', { finalidade: 'permuta' }),
+  c('A2', 'valor negativo', 'erro', { valor_max: -5 }),
+  c('A3', 'mínimo maior que o máximo', 'erro', { valor_min: 300000, valor_max: 200000 }),
+  c('A4', 'código de imóvel inválido', 'erro', { imovel_interesse: 'casa azul' }),
+  c('A5', 'compra, casa, Bragança', ['faixa de valor', 'forma de pagamento', 'para quando precisa'],
+    { finalidade: 'compra', tipo_imovel: 'casa', regiao: 'Bragança' }),
+  c('A6', 'até 200 mil, "Minha Casa Minha Vida" (sem repetir o resto)', ['para quando precisa'],
+    { valor_max: 200000, financiamento: 'Minha Casa Minha Vida' }),
+  c('A7', 'interesse "fake-0001" (minúsculo)', ['para quando precisa'], { imovel_interesse: 'fake-0001' }),
+  c('A8', 'mesmo interesse de novo (não repete)', ['para quando precisa'], { imovel_interesse: 'FAKE-0001' }),
+  c('A9', 'prazo: qualifica (gera 1 aviso)', [], { prazo: 'ate_3_meses' }),
+  c('A10', 'muda a região depois de qualificado (sem aviso novo)', [], { regiao: 'Bragança, Centro' }),
+  c('A11', 'aceita alerta (gera 1 aviso)', [], { quer_alerta: true }),
+  c('A12', 'aceita alerta de novo (sem aviso novo)', [], { quer_alerta: true }),
+];
+"""
+
+JS_CASOS_HUMANO = r"""// Casos de pedir_humano, no MESMO telefone de teste.
+const telefone = $('Casos atualizar_lead').first().json.telefone;
+const c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });
+return [
+  c('P1', 'motivo inválido', 'erro', { motivo: 'xyz', resumo: 'teste' }),
+  c('P2', 'visita (liga a trava, gera 1 aviso)', 'ok', { motivo: 'visita', resumo: 'Quer visitar a FAKE-0001 no sábado de manhã.' }),
+];
+"""
+
+JS_CONFERIR_FASE5 = r"""// Compara cada resposta com o esperado. O estado final no banco é conferido pelo script.
+const linha = (c, r) => {
+  const obtido = r.erro ? 'erro' : (r.ok === true ? (Array.isArray(r.falta_saber) ? r.falta_saber : 'ok') : r);
+  const ok = JSON.stringify(obtido) === JSON.stringify(c.espera);
+  return { json: { caso: c.caso, descricao: c.descricao, esperado: JSON.stringify(c.espera),
+    obtido: JSON.stringify(obtido), resultado: ok ? 'PASSOU' : 'FALHOU', telefone: c.telefone } };
+};
+const ca = $('Casos atualizar_lead').all(), ra = $('Chamar atualizar_lead').all();
+const cp = $('Casos pedir_humano').all(), rp = $('Chamar pedir_humano').all();
+return [
+  ...ca.map((c, i) => linha(c.json, ra[i]?.json ?? {})),
+  ...cp.map((c, i) => linha(c.json, rp[i]?.json ?? {})),
+];
+"""
+
+def call_sub(name, pos, wf_id, wf_name, mode="each", **extra):
+    """Execute Workflow 1.4: chama uma sub-workflow passando os itens inteiros (o gatilho dela
+    fica só com os campos que declarou). mode 'each' = uma execução por item, em ordem."""
+    return node(name, "n8n-nodes-base.executeWorkflow", 1.4, pos, {
+        "source": "database",
+        "workflowId": {"__rl": True, "value": wf_id, "mode": "id", "cachedResultName": wf_name},
+        "workflowInputs": {"mappingMode": "defineBelow", "value": {},
+                           "matchingColumns": [], "schema": [],
+                           "attemptToConvertTypes": False, "convertFieldsToString": True},
+        "mode": mode, "options": {"waitForSubWorkflow": True}}, **extra)
+
+def pg(name, pos, query, params, **extra):
+    return node(name, "n8n-nodes-base.postgres", 2.6, pos, {
+        "operation": "executeQuery", "query": query,
+        "options": {"queryReplacement": params, "queryBatching": "independently"}},
+        credentials=CRED_PG, **extra)
+
+def code(name, pos, js, each=True):
+    params = {"jsCode": js}
+    if each:
+        params = {"mode": "runOnceForEachItem", "jsCode": js}
+    return node(name, "n8n-nodes-base.code", 2, pos, params)
+
+def if_true(name, pos, expr):
+    return if_node(name, pos, expr, {"type": "boolean", "operation": "true", "singleValue": True})
+
+HORAS = "Number($env.HANDOFF_EXPIRA_HORAS) || 24"
 
 # ---------------------------------------------------------------- workflow principal
 main_nodes = [
@@ -567,7 +1061,31 @@ main_nodes = [
     # ---- daqui em diante, WhatsApp e chat de teste seguem o MESMO caminho ----
     node("Preparar entrada", "n8n-nodes-base.code", 2, [1780, 60],
          {"mode": "runOnceForEachItem", "jsCode": JS_PREPARAR}),
-    node("É texto?", "n8n-nodes-base.if", 2.2, [2000, 60], {
+
+    # ---- fase 5: lead, comandos, trava humano e pedido explícito (tudo ANTES da IA) ----
+    pg("Carregar lead", [2000, 60], SQL_CARREGAR_LEAD, "={{ [ $json.telefone, $json.nome ] }}"),
+    code("Decidir caminho", [2220, 60], JS_DECIDIR),
+    # Ramo de cima (roda primeiro): a trava venceu nesta mensagem? avisa o admin e segue.
+    if_true("Trava venceu?", [2440, -360], "={{ $json.trava_venceu }}"),
+    set_node("Aviso: bot voltou", [2660, -380], [
+        ("telefone", "={{ $json.telefone }}", "string"),
+        ("tipo", "handoff_expirou", "string"),
+        ("resumo", "", "string"),
+    ]),
+    call_sub("Avisar admin: bot voltou", [2880, -380], WF_NOTIFICAR, NOME_NOTIFICAR),
+    if_true("É comando?", [2440, 60], "={{ $json.e_comando }}"),
+    pg("Executar comando", [2660, -140], SQL_COMANDO,
+       "={{ [ $json.comando.acao, $json.comando.alvo, %s ] }}" % HORAS),
+    code("Resposta do comando", [2880, -140], JS_RESPOSTA_COMANDO),
+    if_true("Humano ativo?", [2660, 160], "={{ $json.silenciar }}"),
+    code("Silêncio: humano ativo", [2880, 60], JS_SILENCIO),
+    if_true("Pedido explícito de pessoa?", [2880, 260], "={{ $json.pedido_explicito }}"),
+    code("Montar pedido direto", [3100, 160], JS_PEDIDO_DIRETO),
+    call_sub("Chamar pedir_humano (direto)", [3320, 160], WF_PEDIR, NOME_PEDIR,
+             onError="continueRegularOutput"),
+    code("Resposta: humano direto", [3540, 160], JS_RESPOSTA_DIRETA),
+
+    node("É texto?", "n8n-nodes-base.if", 2.2, [3100, 420], {
         "conditions": {
             "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
             "conditions": [
@@ -578,7 +1096,7 @@ main_nodes = [
                  "rightValue": "", "operator": {"type": "string", "operation": "notEmpty", "singleValue": True}}],
             "combinator": "and"},
         "options": {}}),
-    node("Agente Terra Firme", "@n8n/n8n-nodes-langchain.agent", 3.1, [2260, 0], {
+    node("Agente Terra Firme", "@n8n/n8n-nodes-langchain.agent", 3.1, [3360, 380], {
         "promptType": "define",
         "text": "={{ $json.texto }}",
         "needsFallback": True,
@@ -588,16 +1106,16 @@ main_nodes = [
             "returnIntermediateSteps": True,  # para registrar quais ferramentas foram usadas
             "enableStreaming": False}},
         onError="continueErrorOutput"),
-    modelo("Modelo principal (OpenRouter)", "LLM_MODEL", [2120, 260]),
-    modelo("Modelo reserva (OpenRouter)", "LLM_MODEL_RESERVA", [2260, 260]),
-    node("Memória por telefone", "@n8n/n8n-nodes-langchain.memoryPostgresChat", 1.4, [2400, 260], {
+    modelo("Modelo principal (OpenRouter)", "LLM_MODEL", [3200, 640]),
+    modelo("Modelo reserva (OpenRouter)", "LLM_MODEL_RESERVA", [3340, 640]),
+    node("Memória por telefone", "@n8n/n8n-nodes-langchain.memoryPostgresChat", 1.4, [3480, 640], {
         "sessionIdType": "customKey",
         "sessionKey": "={{ $json.telefone }}",
         "tableName": "chat_historico",
         # MEMORY_WINDOW conta MENSAGENS; o nó conta TROCAS (pergunta + resposta). 15 -> 8 trocas.
         "contextWindowLength": "={{ Math.ceil((Number($env.MEMORY_WINDOW) || 15) / 2) }}"},
         credentials=CRED_PG),
-    ferramenta("buscar_imoveis", WF_TOOL, "TF | tool buscar_imoveis (FAKE)", [2540, 260],
+    ferramenta("buscar_imoveis", WF_TOOL, "TF | tool buscar_imoveis (FAKE)", [3620, 640],
         "Busca imóveis DISPONÍVEIS no catálogo da Terra Firme. Use sempre antes de falar de qualquer "
         "imóvel. Preencha só o que a pessoa já disse; deixe vazio o que não sabe. Devolve até 5 imóveis "
         "resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido.",
@@ -607,30 +1125,53 @@ main_nodes = [
          ("preco_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000). 0 se não disse."),
          ("quartos_min", "number", "Mínimo de quartos. 0 se não disse."),
          ("financiamento", "string", "mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.")]),
-    ferramenta("ver_imovel", WF_VER, "TF | tool ver_imovel (FAKE)", [2680, 260],
+    ferramenta("ver_imovel", WF_VER, "TF | tool ver_imovel (FAKE)", [3760, 640],
         "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, "
         "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado.",
         [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: FAKE-0001).")]),
-    node("Formatar para WhatsApp", "n8n-nodes-base.code", 2, [2840, -100],
+    ferramenta("atualizar_lead", WF_ATUALIZAR, NOME_ATUALIZAR, [3900, 640],
+        "Salva no cadastro do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
+        "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
+        "saber, ou um campo erro explicando o valor inválido.",
+        [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora."),
+         ("tipo_imovel", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse."),
+         ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse."),
+         ("valor_min", "number", "Valor mínimo em reais, número inteiro. 0 se não disse."),
+         ("valor_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000; 2 mil por mês = 2000). 0 se não disse."),
+         ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse."),
+         ("prazo", "string", "imediato (agora, urgente), ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo (sem pressa). Vazio se não disse."),
+         ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum."),
+         ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar o perfil anotado para a equipe chamá-la quando surgir algo. Senão false.")],
+        fixos=[("telefone", "={{ $json.telefone }}")]),
+    ferramenta("pedir_humano", WF_PEDIR, NOME_PEDIR, [4040, 640],
+        "Passa o atendimento para um corretor humano: avisa a equipe e deixa a IA em silêncio com este "
+        "cliente por um tempo. Use só nos casos das instruções. Depois de chamar, escreva uma única mensagem "
+        "final de despedida.",
+        [("motivo", "string", "pedido_atendente, visita, negociacao, fora_escopo ou insatisfacao."),
+         ("resumo", "string", "1 ou 2 frases para o corretor: o que a pessoa quer e o código do imóvel, se houver.")],
+        fixos=[("telefone", "={{ $json.telefone }}")]),
+    node("Formatar para WhatsApp", "n8n-nodes-base.code", 2, [4020, 300],
          {"mode": "runOnceForEachItem", "jsCode": JS_FORMATAR_WHATSAPP}),
-    node("Resposta da IA", "n8n-nodes-base.code", 2, [2700, -100],
+    node("Resposta da IA", "n8n-nodes-base.code", 2, [3800, 300],
          {"mode": "runOnceForEachItem", "jsCode": JS_RESPOSTA_IA}),
-    node("Resposta de erro", "n8n-nodes-base.code", 2, [2700, 80],
+    node("Resposta de erro", "n8n-nodes-base.code", 2, [3800, 480],
          {"mode": "runOnceForEachItem", "jsCode": JS_RESPOSTA_ERRO}),
-    node("Resposta: só texto", "n8n-nodes-base.code", 2, [2260, 440],
+    node("Resposta: só texto", "n8n-nodes-base.code", 2, [3360, 840],
          {"mode": "runOnceForEachItem", "jsCode": JS_SO_TEXTO}),
-    node("Registrar interação", "n8n-nodes-base.postgres", 2.6, [2960, 60], {
+    node("Registrar interação", "n8n-nodes-base.postgres", 2.6, [4300, 160], {
         "operation": "executeQuery", "query": SQL_LOG,
         "options": {"queryReplacement": LOG_PARAMS, "queryBatching": "independently"}},
         credentials=CRED_PG),
     node("Nota", "n8n-nodes-base.stickyNote", 1, [-40, -320], {
-        "width": 900, "height": 260,
-        "content": "## Agente Terra Firme - v1 (fase 4: o cérebro)\n"
-                   "**WhatsApp:** Webhook → Filtro → Extrair → Dedupe → Agente → Registrar.\n"
-                   "**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter.\n"
+        "width": 900, "height": 280,
+        "content": "## Agente Terra Firme - v1 (fase 5: lead e humano)\n"
+                   "**WhatsApp:** Webhook → Filtro → Extrair → Dedupe → Carregar lead → Decidir caminho → "
+                   "(comando | silêncio | pedido direto | Agente) → Registrar.\n"
+                   "**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter. "
+                   "No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n"
                    "**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n"
-                   "**Nada aqui envia WhatsApp.** O envio entra na fase 7.\n"
-                   "Prompt: `prompts/sistema-v3.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
+                   "**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n"
+                   "Prompt: `prompts/sistema-v4.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
 main = {
     "id": WF_MAIN, "name": "Agente Terra Firme - v1", "active": False,
@@ -650,7 +1191,24 @@ main = {
             ("Teste de segurança?", "Preparar entrada", 1),
             ("Chat de teste", "Adaptar chat", 0),
             ("Adaptar chat", "Preparar entrada", 0),
-            ("Preparar entrada", "É texto?", 0),
+            ("Preparar entrada", "Carregar lead", 0),
+            ("Carregar lead", "Decidir caminho", 0),
+            ("Decidir caminho", "Trava venceu?", 0),
+            ("Decidir caminho", "É comando?", 0),
+            ("Trava venceu?", "Aviso: bot voltou", 0),
+            ("Aviso: bot voltou", "Avisar admin: bot voltou", 0),
+            ("É comando?", "Executar comando", 0),
+            ("É comando?", "Humano ativo?", 1),
+            ("Executar comando", "Resposta do comando", 0),
+            ("Resposta do comando", "Registrar interação", 0),
+            ("Humano ativo?", "Silêncio: humano ativo", 0),
+            ("Humano ativo?", "Pedido explícito de pessoa?", 1),
+            ("Silêncio: humano ativo", "Registrar interação", 0),
+            ("Pedido explícito de pessoa?", "Montar pedido direto", 0),
+            ("Pedido explícito de pessoa?", "É texto?", 1),
+            ("Montar pedido direto", "Chamar pedir_humano (direto)", 0),
+            ("Chamar pedir_humano (direto)", "Resposta: humano direto", 0),
+            ("Resposta: humano direto", "Registrar interação", 0),
             ("É texto?", "Agente Terra Firme", 0),
             ("É texto?", "Resposta: só texto", 1),
             ("Agente Terra Firme", "Resposta da IA", 0),
@@ -665,6 +1223,8 @@ main = {
         link_ai("Memória por telefone", "Agente Terra Firme", "ai_memory"),
         link_ai("buscar_imoveis", "Agente Terra Firme", "ai_tool"),
         link_ai("ver_imovel", "Agente Terra Firme", "ai_tool"),
+        link_ai("atualizar_lead", "Agente Terra Firme", "ai_tool"),
+        link_ai("pedir_humano", "Agente Terra Firme", "ai_tool"),
     ),
 }
 
@@ -718,10 +1278,121 @@ tooltest = {
     ),
 }
 
+# ---------------------------------------------------------------- fase 5: sub-workflows
+CAMPOS_LEAD = [("telefone", "string"), ("finalidade", "string"), ("tipo_imovel", "string"),
+               ("regiao", "string"), ("valor_min", "number"), ("valor_max", "number"),
+               ("financiamento", "string"), ("prazo", "string"), ("imovel_interesse", "string"),
+               ("quer_alerta", "boolean")]
+CAMPOS_HUMANO = [("telefone", "string"), ("motivo", "string"), ("resumo", "string")]
+CAMPOS_AVISO = [("telefone", "string"), ("tipo", "string"), ("resumo", "string")]
+
+atualizar = {
+    "id": WF_ATUALIZAR, "name": NOME_ATUALIZAR, "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        gatilho_sub(CAMPOS_LEAD),
+        code("Validar", [240, 0], JS_VALIDAR_LEAD),
+        if_true("Válido?", [460, 0], "={{ $json.valido }}"),
+        pg("Salvar lead", [680, -100], SQL_SALVAR_LEAD, SALVAR_PARAMS, onError="continueRegularOutput"),
+        code("Montar retorno", [900, -100], JS_MONTAR_RETORNO_LEAD),
+        if_true("Tem aviso?", [1120, -100], "={{ $json.avisos.length > 0 }}"),
+        code("Separar avisos", [1340, -200], JS_SEPARAR_AVISOS, each=False),
+        call_sub("Notificar admin", [1560, -200], WF_NOTIFICAR, NOME_NOTIFICAR),
+        code("Devolver", [1780, -100], JS_DEVOLVER_LEAD, each=False),
+        code("Devolver erro", [680, 140], JS_DEVOLVER_ERRO, each=False),
+    ],
+    "connections": link(
+        ("Chamado por outro workflow", "Validar", 0),
+        ("Validar", "Válido?", 0),
+        ("Válido?", "Salvar lead", 0),
+        ("Válido?", "Devolver erro", 1),
+        ("Salvar lead", "Montar retorno", 0),
+        ("Montar retorno", "Tem aviso?", 0),
+        ("Tem aviso?", "Separar avisos", 0),
+        ("Tem aviso?", "Devolver", 1),
+        ("Separar avisos", "Notificar admin", 0),
+        ("Notificar admin", "Devolver", 0),
+    ),
+}
+
+pedir = {
+    "id": WF_PEDIR, "name": NOME_PEDIR, "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        gatilho_sub(CAMPOS_HUMANO),
+        code("Validar", [240, 0], JS_VALIDAR_HUMANO),
+        if_true("Válido?", [460, 0], "={{ $json.valido }}"),
+        pg("Ligar trava", [680, -100], SQL_LIGAR_TRAVA,
+           "={{ [ $json.telefone, $json.motivo, %s ] }}" % HORAS),
+        code("Preparar aviso", [900, -100], JS_AVISO_HUMANO, each=False),
+        call_sub("Notificar admin", [1120, -100], WF_NOTIFICAR, NOME_NOTIFICAR),
+        code("Devolver", [1340, -100], JS_DEVOLVER_HUMANO, each=False),
+        code("Devolver erro", [680, 140], JS_DEVOLVER_ERRO, each=False),
+    ],
+    "connections": link(
+        ("Chamado por outro workflow", "Validar", 0),
+        ("Validar", "Válido?", 0),
+        ("Válido?", "Ligar trava", 0),
+        ("Válido?", "Devolver erro", 1),
+        ("Ligar trava", "Preparar aviso", 0),
+        ("Preparar aviso", "Notificar admin", 0),
+        ("Notificar admin", "Devolver", 0),
+    ),
+}
+
+notificar = {
+    "id": WF_NOTIFICAR, "name": NOME_NOTIFICAR, "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        gatilho_sub(CAMPOS_AVISO),
+        pg("Ler lead", [240, 0], "SELECT * FROM leads WHERE telefone = $1;", "={{ [ $json.telefone ] }}"),
+        code("Montar aviso", [460, 0], JS_MONTAR_AVISO),
+        pg("Gravar aviso (simulado)", [680, 0], SQL_GRAVAR_AVISO,
+           "={{ [ $json.telefone, $json.tipo, $json.texto, $json.chave_unica ] }}"),
+        node("Nota", "n8n-nodes-base.stickyNote", 1, [0, -260], {
+            "width": 760, "height": 200,
+            "content": "## Avisos para o admin\n"
+                       "**Fase 5:** o aviso só é **registrado** na tabela `avisos` (status `simulado`). "
+                       "Não existe nó de envio aqui: nada sai para o WhatsApp.\n"
+                       "**Fase 7:** entra um nó de envio (Evolution) **depois** de *Gravar aviso*, só quando `gravado = true`, "
+                       "que marca o aviso como `enviado`.\n"
+                       "`chave_unica` impede aviso repetido do mesmo evento."}),
+    ],
+    "connections": link(
+        ("Chamado por outro workflow", "Ler lead", 0),
+        ("Ler lead", "Montar aviso", 0),
+        ("Montar aviso", "Gravar aviso (simulado)", 0),
+    ),
+}
+
+testes5 = {
+    "id": WF_TESTES5, "name": "TF | testes fase 5", "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        node("Rodar testes", "n8n-nodes-base.manualTrigger", 1, [0, 0], {}),
+        code("Casos atualizar_lead", [220, 0], JS_CASOS_LEAD, each=False),
+        call_sub("Chamar atualizar_lead", [440, 0], WF_ATUALIZAR, NOME_ATUALIZAR),
+        code("Casos pedir_humano", [660, 0], JS_CASOS_HUMANO, each=False),
+        call_sub("Chamar pedir_humano", [880, 0], WF_PEDIR, NOME_PEDIR),
+        code("Conferir", [1100, 0], JS_CONFERIR_FASE5, each=False),
+    ],
+    "connections": link(
+        ("Rodar testes", "Casos atualizar_lead", 0),
+        ("Casos atualizar_lead", "Chamar atualizar_lead", 0),
+        ("Chamar atualizar_lead", "Casos pedir_humano", 0),
+        ("Casos pedir_humano", "Chamar pedir_humano", 0),
+        ("Chamar pedir_humano", "Conferir", 0),
+    ),
+}
+
 for fname, wf in [("agente-terra-firme-v1.json", main),
                   ("tool-buscar-imoveis-fake.json", tool),
                   ("tool-ver-imovel-fake.json", ver),
-                  ("testes-buscar-imoveis-fake.json", tooltest)]:
+                  ("testes-buscar-imoveis-fake.json", tooltest),
+                  ("tool-atualizar-lead.json", atualizar),
+                  ("tool-pedir-humano.json", pedir),
+                  ("notificar-admin.json", notificar),
+                  ("testes-fase5.json", testes5)]:
     with open(os.path.join(OUT, fname), "w", encoding="utf-8", newline="\n") as f:
         json.dump(wf, f, ensure_ascii=False, indent=2)
         f.write("\n")

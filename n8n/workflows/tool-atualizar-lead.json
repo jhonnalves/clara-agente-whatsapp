@@ -1,0 +1,365 @@
+{
+  "id": "TFtoolAtualizarLead",
+  "name": "TF | tool atualizar_lead",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "47b8dd77-27b8-5a2f-80cc-ae6d06485685",
+      "name": "Chamado por outro workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "telefone",
+              "type": "string"
+            },
+            {
+              "name": "finalidade",
+              "type": "string"
+            },
+            {
+              "name": "tipo_imovel",
+              "type": "string"
+            },
+            {
+              "name": "regiao",
+              "type": "string"
+            },
+            {
+              "name": "valor_min",
+              "type": "number"
+            },
+            {
+              "name": "valor_max",
+              "type": "number"
+            },
+            {
+              "name": "financiamento",
+              "type": "string"
+            },
+            {
+              "name": "prazo",
+              "type": "string"
+            },
+            {
+              "name": "imovel_interesse",
+              "type": "string"
+            },
+            {
+              "name": "quer_alerta",
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "390f9000-7224-5087-b918-3aa803441cc3",
+      "name": "Validar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// VALIDAR: a IA preenche os campos; o CÓDIGO confere e padroniza antes de gravar.\n// Valor inválido volta como \"erro\" explicando o que é aceito, para a IA corrigir.\n// O telefone NÃO vem da IA: o fluxo principal preenche (a IA não vê esse campo).\nconst p = $json;\nconst norm = s => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim().replace(/\\s+/g, ' ');\nconst tem = v => v !== null && v !== undefined && String(v).trim() !== '';\nconst erro = m => ({ json: { valido: false, erro: m } });\n\nconst FINALIDADE = { compra: 'compra', comprar: 'compra', venda: 'compra', aluguel: 'aluguel', alugar: 'aluguel',\n  locacao: 'aluguel', temporada: 'temporada' };\nconst TIPO = { casa: 'casa', apartamento: 'apartamento', apto: 'apartamento', 'casa de praia': 'casa_praia',\n  casa_praia: 'casa_praia', lote: 'lote_loteamento', terreno: 'lote_loteamento', lote_loteamento: 'lote_loteamento',\n  'ponto comercial': 'ponto_comercial', ponto_comercial: 'ponto_comercial', sitio: 'sitio', chacara: 'sitio' };\nconst PAGAMENTO = { a_vista: 'a_vista', 'a vista': 'a_vista', avista: 'a_vista', financiamento: 'financiamento',\n  financiado: 'financiamento', 'financiamento bancario': 'financiamento', mcmv: 'mcmv',\n  'minha casa minha vida': 'mcmv', consorcio: 'consorcio', nao_sabe: 'nao_sabe', 'nao sabe': 'nao_sabe', 'nao sei': 'nao_sabe' };\nconst PRAZO = { imediato: 'imediato', ate_3_meses: 'ate_3_meses', '3_a_6_meses': '3_a_6_meses',\n  mais_6_meses: 'mais_6_meses', sem_prazo: 'sem_prazo' };\n\nconst telefone = String(p.telefone ?? '').trim();\nif (!telefone) return erro('telefone ausente (falha do fluxo, não da conversa)');\n\nfunction escolhe(campo, mapa, aceitos) {\n  if (!tem(p[campo])) return { v: '' };\n  const v = mapa[norm(p[campo])];\n  return v ? { v } : { e: `${campo}: valor inválido (\"${String(p[campo]).slice(0, 40)}\"). Use ${aceitos}` };\n}\nfunction valor(campo) {\n  if (!tem(p[campo])) return { v: '' };\n  const n = Number(p[campo]);\n  if (!Number.isFinite(n) || n < 0) return { e: `${campo}: valor inválido. Use número inteiro em reais (200 mil = 200000), ou 0 se não disse` };\n  return { v: n === 0 ? '' : String(Math.round(n)) };\n}\nconst c = {\n  finalidade: escolhe('finalidade', FINALIDADE, 'compra, aluguel ou temporada'),\n  tipo_imovel: escolhe('tipo_imovel', TIPO, 'casa, apartamento, casa de praia, lote, ponto comercial ou sitio'),\n  financiamento: escolhe('financiamento', PAGAMENTO, 'a_vista, financiamento, mcmv, consorcio ou nao_sabe'),\n  prazo: escolhe('prazo', PRAZO, 'imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo'),\n  valor_min: valor('valor_min'),\n  valor_max: valor('valor_max'),\n};\nfor (const x of Object.values(c)) if (x.e) return erro(x.e);\nif (c.valor_min.v && c.valor_max.v && Number(c.valor_min.v) > Number(c.valor_max.v)) {\n  return erro('valor_min maior que valor_max: confira os valores');\n}\nlet interesse = '';\nif (tem(p.imovel_interesse)) {\n  interesse = String(p.imovel_interesse).trim().toUpperCase();\n  if (!/^[A-Z]{2,10}-\\d{1,6}$/.test(interesse)) {\n    return erro('imovel_interesse: código inválido. Use o código exatamente como veio da busca (ex.: FAKE-0001)');\n  }\n}\nreturn { json: {\n  valido: true, telefone,\n  finalidade: c.finalidade.v, tipo_imovel: c.tipo_imovel.v,\n  regiao: tem(p.regiao) ? String(p.regiao).replace(/\\s+/g, ' ').trim().slice(0, 80) : '',\n  valor_min: c.valor_min.v, valor_max: c.valor_max.v,\n  financiamento: c.financiamento.v, prazo: c.prazo.v,\n  imovel_interesse: interesse,\n  quer_alerta: p.quer_alerta === true || norm(p.quer_alerta) === 'true',\n} };\n"
+      }
+    },
+    {
+      "id": "be0caceb-7ac9-5602-af56-0337911e5aa4",
+      "name": "Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be0caceb-7ac9-5602-af56-0337911e5aa4",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "497425fe-fe83-5f6d-b0c9-d0e059789818",
+      "name": "Salvar lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        680,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads AS l (telefone, finalidade, tipo_imovel, regiao, valor_min, valor_max,\n                        financiamento, prazo, imoveis_interesse, quer_alerta)\nVALUES ($1, NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, '')::numeric,\n        NULLIF($6, '')::numeric, NULLIF($7, ''), NULLIF($8, ''),\n        CASE WHEN $9::text = '' THEN '{}'::text[] ELSE ARRAY[$9::text] END, $10::boolean)\nON CONFLICT (telefone) DO UPDATE SET\n  finalidade    = COALESCE(EXCLUDED.finalidade, l.finalidade),\n  tipo_imovel   = COALESCE(EXCLUDED.tipo_imovel, l.tipo_imovel),\n  regiao        = COALESCE(EXCLUDED.regiao, l.regiao),\n  valor_min     = COALESCE(EXCLUDED.valor_min, l.valor_min),\n  valor_max     = COALESCE(EXCLUDED.valor_max, l.valor_max),\n  financiamento = COALESCE(EXCLUDED.financiamento, l.financiamento),\n  prazo         = COALESCE(EXCLUDED.prazo, l.prazo),\n  imoveis_interesse = CASE WHEN $9::text = '' OR $9::text = ANY (l.imoveis_interesse) THEN l.imoveis_interesse\n                           ELSE l.imoveis_interesse || $9::text END,\n  quer_alerta   = l.quer_alerta OR EXCLUDED.quer_alerta\nRETURNING l.telefone, l.status, lead_faltam(l) AS faltam, (l.qualificado_em = now()) AS qualificou_agora;",
+        "options": {
+          "queryReplacement": "={{ [ $json.telefone, $json.finalidade, $json.tipo_imovel, $json.regiao, $json.valor_min, $json.valor_max, $json.financiamento, $json.prazo, $json.imovel_interesse, String($json.quer_alerta) ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "961ce268-8b83-5d94-a0d5-5a68c4d76698",
+      "name": "Montar retorno",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// O que volta para a IA: ok + o que ainda falta saber (ajuda a escolher a próxima pergunta).\n// E quais avisos gerar: \"lead qualificado\" (só na chamada que qualificou) e \"quer alerta\".\nconst r = $json;\nconst v = $('Validar').first().json;\nif (r.error || !r.telefone) {\n  const msg = typeof r.error === 'string' ? r.error : (r.error?.message ?? 'erro ao salvar');\n  return { json: { avisos: [], retorno: { erro: 'não consegui salvar: ' + String(msg).slice(0, 200) } } };\n}\nconst FALTA = { finalidade: 'se é compra, aluguel ou temporada', regiao: 'cidade ou bairro', valor: 'faixa de valor',\n  pagamento: 'forma de pagamento', prazo: 'para quando precisa' };\nconst avisos = [];\nif (r.qualificou_agora === true) avisos.push('lead_qualificado');\nif (v.quer_alerta === true) avisos.push('quer_alerta');      // repetido? a chave_unica do aviso barra\nreturn { json: {\n  telefone: r.telefone, avisos,\n  retorno: { ok: true, falta_saber: (r.faltam || []).map(f => FALTA[f] || f) },\n} };\n"
+      }
+    },
+    {
+      "id": "fedbc06b-2498-5d6b-a755-139968262297",
+      "name": "Tem aviso?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fedbc06b-2498-5d6b-a755-139968262297",
+              "leftValue": "={{ $json.avisos.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f4dca09c-1c07-5658-b12a-b5b66de34a3e",
+      "name": "Separar avisos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Um item por aviso: o \"notificar admin\" roda uma vez para cada.\nconst m = $('Montar retorno').first().json;\nreturn m.avisos.map(tipo => ({ json: { telefone: m.telefone, tipo, resumo: '' } }));\n"
+      }
+    },
+    {
+      "id": "a25054ba-abc0-51e3-8b48-5e8195be0948",
+      "name": "Notificar admin",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1560,
+        -200
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFnotificarAdmin",
+          "mode": "id",
+          "cachedResultName": "TF | notificar admin"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "95f928c2-163e-5d8c-8c0f-8b519c779e9d",
+      "name": "Devolver",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Último nó = resposta da ferramenta para a IA.\nreturn [{ json: $('Montar retorno').first().json.retorno }];\n"
+      }
+    },
+    {
+      "id": "60443f82-8173-5a78-a57f-846fa7629784",
+      "name": "Devolver erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        140
+      ],
+      "parameters": {
+        "jsCode": "// Valor inválido: a IA recebe o erro e pode corrigir a chamada.\nreturn [{ json: { erro: $json.erro } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Chamado por outro workflow": {
+      "main": [
+        [
+          {
+            "node": "Validar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar": {
+      "main": [
+        [
+          {
+            "node": "Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Válido?": {
+      "main": [
+        [
+          {
+            "node": "Salvar lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Devolver erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar lead": {
+      "main": [
+        [
+          {
+            "node": "Montar retorno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar retorno": {
+      "main": [
+        [
+          {
+            "node": "Tem aviso?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem aviso?": {
+      "main": [
+        [
+          {
+            "node": "Separar avisos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Devolver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar avisos": {
+      "main": [
+        [
+          {
+            "node": "Notificar admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notificar admin": {
+      "main": [
+        [
+          {
+            "node": "Devolver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,259 @@
+{
+  "id": "TFtoolPedirHumano",
+  "name": "TF | tool pedir_humano",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "47b8dd77-27b8-5a2f-80cc-ae6d06485685",
+      "name": "Chamado por outro workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "telefone",
+              "type": "string"
+            },
+            {
+              "name": "motivo",
+              "type": "string"
+            },
+            {
+              "name": "resumo",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "390f9000-7224-5087-b918-3aa803441cc3",
+      "name": "Validar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// VALIDAR o pedido de humano. O telefone vem do fluxo, não da IA.\nconst p = $json;\nconst MOTIVOS = ['pedido_atendente', 'visita', 'negociacao', 'fora_escopo', 'insatisfacao'];\nconst telefone = String(p.telefone ?? '').trim();\nif (!telefone) return { json: { valido: false, erro: 'telefone ausente (falha do fluxo, não da conversa)' } };\nconst motivo = String(p.motivo ?? '').trim().toLowerCase();\nif (!MOTIVOS.includes(motivo)) return { json: { valido: false, erro: `motivo inválido: use ${MOTIVOS.join(', ')}` } };\nconst resumo = String(p.resumo ?? '').replace(/\\s+/g, ' ').trim().slice(0, 500) || '(sem resumo)';\nreturn { json: { valido: true, telefone, motivo, resumo } };\n"
+      }
+    },
+    {
+      "id": "be0caceb-7ac9-5602-af56-0337911e5aa4",
+      "name": "Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be0caceb-7ac9-5602-af56-0337911e5aa4",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "69ab7a65-6524-5e56-b597-15f015e6dfb6",
+      "name": "Ligar trava",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        680,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads AS l (telefone, humano_ativo, humano_motivo, humano_desde, humano_ate)\nVALUES ($1, true, $2, now(), now() + make_interval(hours => $3::int))\nON CONFLICT (telefone) DO UPDATE SET\n  humano_ativo = true, humano_motivo = EXCLUDED.humano_motivo,\n  humano_desde = EXCLUDED.humano_desde, humano_ate = EXCLUDED.humano_ate\nRETURNING l.telefone, l.humano_ate, l.imoveis_interesse;",
+        "options": {
+          "queryReplacement": "={{ [ $json.telefone, $json.motivo, Number($env.HANDOFF_EXPIRA_HORAS) || 24 ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      }
+    },
+    {
+      "id": "0691780a-d3c9-5ab3-be9c-d694a385cbf4",
+      "name": "Preparar aviso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { telefone: $json.telefone, tipo: 'pedido_humano', resumo: $('Validar').first().json.resumo } }];\n"
+      }
+    },
+    {
+      "id": "a25054ba-abc0-51e3-8b48-5e8195be0948",
+      "name": "Notificar admin",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1120,
+        -100
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFnotificarAdmin",
+          "mode": "id",
+          "cachedResultName": "TF | notificar admin"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "95f928c2-163e-5d8c-8c0f-8b519c779e9d",
+      "name": "Devolver",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Resposta para a IA (ou para o caminho direto): ok + o imóvel de interesse, se houver.\nconst t = $('Ligar trava').first().json;\nreturn [{ json: {\n  ok: true,\n  mensagem: 'Corretor avisado. Escreva agora UMA mensagem final de despedida, sem novas perguntas.',\n  imoveis_interesse: t.imoveis_interesse ?? [],\n} }];\n"
+      }
+    },
+    {
+      "id": "60443f82-8173-5a78-a57f-846fa7629784",
+      "name": "Devolver erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        140
+      ],
+      "parameters": {
+        "jsCode": "// Valor inválido: a IA recebe o erro e pode corrigir a chamada.\nreturn [{ json: { erro: $json.erro } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Chamado por outro workflow": {
+      "main": [
+        [
+          {
+            "node": "Validar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar": {
+      "main": [
+        [
+          {
+            "node": "Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Válido?": {
+      "main": [
+        [
+          {
+            "node": "Ligar trava",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Devolver erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ligar trava": {
+      "main": [
+        [
+          {
+            "node": "Preparar aviso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar aviso": {
+      "main": [
+        [
+          {
+            "node": "Notificar admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notificar admin": {
+      "main": [
+        [
+          {
+            "node": "Devolver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

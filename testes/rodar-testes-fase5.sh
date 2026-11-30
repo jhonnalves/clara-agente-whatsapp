@@ -1,0 +1,186 @@
+#!/bin/bash
+# Testes da fase 5 SEM IA, num n8n DESCARTÁVEL (servidor ligado, sem portas, sem volume).
+# Uso (no WSL, na raiz do repo):  bash testes/rodar-testes-fase5.sh
+#
+# Roda: T1–T10, S0–S9, as ferramentas da fase 5 (atualizar_lead, pedir_humano, notificar admin)
+# e cenários pelo WEBHOOK (o mesmo caminho do WhatsApp): pedido direto, silêncio, comandos #bot,
+# expiração da trava. Depois conta as chamadas ao modelo (tem que ser 0).
+#
+# Por que não gasta IA, com certeza:
+#  - o descartável NÃO recebe a credencial real do OpenRouter e roda com OPENROUTER_API_KEY vazia.
+#    Ele recebe uma credencial FALSA (chave inventada, URL http://127.0.0.1:9, onde nada escuta),
+#    só porque o n8n se recusa a publicar um fluxo cuja credencial não existe. Mesmo que algum
+#    caminho chamasse o modelo, a requisição nunca sairia do container;
+#  - nenhum cenário passa pelo agente (texto vai para comando/silêncio/pedido direto; o resto é áudio).
+# Nada vai para o WhatsApp: nenhum workflow tem nó de envio.
+# Usa o banco agente_postgres de verdade, com um lead FALSO (5591900000099) e telefones "teste-f5-*".
+# Tudo o que o teste cria é apagado no fim.
+set -u
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+S="$REPO/testes"
+T=agente_n8n_f5
+IMG=$(docker inspect agente_n8n --format '{{.Config.Image}}')
+NET=$(docker inspect agente_n8n --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+q() { docker exec agente_postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\""; }
+FALHAS=0
+ok() { if [ "$2" = "$3" ]; then echo "PASSOU  $1"; else echo "FALHOU  $1  (esperado: $3 | obtido: $2)"; FALHAS=$((FALHAS+1)); fi; }
+
+# Admin na forma canônica (com o 9), sem imprimir o número.
+ADM=$(grep -E '^ADMIN_NUMBER=' "$REPO/.env" | cut -d= -f2 | tr -dc '0-9')
+if [[ "$ADM" =~ ^55[0-9]{2}[6-9][0-9]{7}$ ]]; then ADM="${ADM:0:4}9${ADM:4}"; fi
+ALLOWED=$(grep -E '^ALLOWED_NUMBERS=' "$REPO/.env" | cut -d= -f2-)
+L=5591900000099      # lead FALSO: só existe na lista de permitidos DESTE descartável
+RUN=$(date +%s)
+ADM_EXISTIA=$(q "select count(*) from leads where telefone='$ADM'")
+A=$(q "select coalesce(max(id),0) from interacoes")
+q "delete from avisos where telefone_lead='$L'" >/dev/null; q "delete from leads where telefone='$L'" >/dev/null
+
+docker rm -f $T >/dev/null 2>&1
+docker run -d --name $T --network "$NET" --env-file "$REPO/.env" \
+  -e OPENROUTER_API_KEY= -e ALLOWED_NUMBERS="$ALLOWED,$L" \
+  -e N8N_ENCRYPTION_KEY=x$(head -c 18 /dev/urandom | base64 | tr -d '/+=') -e N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
+  -e GENERIC_TIMEZONE=America/Belem -e TZ=America/Belem "$IMG" >/dev/null
+for i in $(seq 1 60); do docker logs $T 2>&1 | grep -q "Editor is now accessible" && break; sleep 2; done; sleep 3
+echo "descartável: $(docker inspect $T --format '{{.State.Status}}') | n8n $(docker exec $T n8n --version 2>/dev/null | tail -1) | OpenRouter FALSO (127.0.0.1:9)"
+
+# Credencial do Postgres montada DENTRO do container a partir do .env (nunca impressa)
+# + credencial FALSA do OpenRouter (chave inventada, URL sem ninguém escutando).
+docker exec $T node -e '
+const e=process.env;
+require("fs").writeFileSync("/tmp/cred.json",JSON.stringify([
+ {id:"TFpgAgente000001",name:"Postgres Agente",type:"postgres",data:{host:e.AGENTE_DB_HOST,database:e.AGENTE_DB_NAME,user:e.AGENTE_DB_USER,password:e.AGENTE_DB_PASSWORD,port:Number(e.AGENTE_DB_PORT),ssl:"disable",allowUnauthorizedCerts:false,sshTunnel:false}},
+ {id:"TFopenRouter0001",name:"OpenRouter Agente",type:"openRouterApi",data:{apiKey:"chave-falsa-teste-fase5",url:"http://127.0.0.1:9/v1"}}]),{mode:0o600});'
+for i in 1 2 3; do
+  R=$(docker exec $T sh -c 'n8n import:credentials --input=/tmp/cred.json 2>&1 | grep -iE "success|error" | tail -1')
+  echo "$R" | grep -q "Successfully" && break; sleep 5; done
+docker exec $T rm -f /tmp/cred.json
+if ! echo "$R" | grep -q "Successfully"; then echo "ABORTANDO: credencial não importou"; docker rm -f $T >/dev/null; exit 1; fi
+docker exec $T mkdir -p /tmp/wf
+for f in tool-buscar-imoveis-fake tool-ver-imovel-fake testes-buscar-imoveis-fake notificar-admin tool-atualizar-lead \
+         tool-pedir-humano testes-fase5 agente-terra-firme-v1; do
+  docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
+  docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error' | sed 's/^/  $f: /'"
+done
+for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal; do
+  docker exec $T sh -c "n8n publish:workflow --id=$id 2>&1 | grep -iE 'error|cannot|failed' "
+done
+echo "publicado SÓ no descartável; aguardando o servidor aplicar (fila a cada 15 s)..."; sleep 25
+
+echo; echo "######## T1–T10 (buscar_imoveis)"
+docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesBuscaImoveis --rawOutput 2>/dev/null > /tmp/f5t.out
+docker exec -i $T node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("Error executing workflow");
+ const j=JSON.parse(s.slice(s.indexOf("{"),e0>0?e0:undefined));const rd=j.data.resultData.runData;
+ if(j.data.resultData.error) console.log("ERRO:", j.data.resultData.error.message);
+ const out=(rd["Conferir"]?.[0]?.data?.main?.[0]??[]).map(x=>x.json);
+ out.forEach(r=>console.log(r.caso.padEnd(4), r.resultado.padEnd(7), "esperado", r.esperado, "obtido", r.obtido));
+ console.log("TOTAL:", out.filter(r=>r.resultado==="PASSOU").length+"/"+out.length, "passaram");});' < /tmp/f5t.out
+
+echo; echo "######## S0–S9 (segurança: param ANTES da IA)"
+cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh
+
+echo; echo "######## A1–A12 e P1–P2: ferramentas da fase 5, chamadas direto (sem IA)"
+docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesFase5 --rawOutput 2>/dev/null > /tmp/f5a.out
+TF5=$(docker exec -i $T node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("Error executing workflow");
+ let j; try { j=JSON.parse(s.slice(s.indexOf("{"),e0>0?e0:undefined)); } catch(e) { console.error("SAÍDA NÃO-JSON:\n"+s.slice(0,2000)); console.log("ERRO"); return; }
+ const rd=j.data.resultData.runData;
+ if(j.data.resultData.error) console.error("ERRO NA EXECUÇÃO:", j.data.resultData.error.node?.name, "→", j.data.resultData.error.message);
+ const out=(rd["Conferir"]?.[0]?.data?.main?.[0]??[]).map(x=>x.json);
+ out.forEach(r=>console.error(r.caso.padEnd(4), r.resultado.padEnd(7), r.descricao, r.resultado==="FALHOU" ? "| esperado "+r.esperado+" obtido "+r.obtido : ""));
+ console.error("TOTAL:", out.filter(r=>r.resultado==="PASSOU").length+"/"+out.length, "passaram");
+ console.log(out[0]?.telefone ?? "ERRO");});' < /tmp/f5a.out)
+echo "telefone de teste: $TF5"
+echo "-- estado final no banco (lead de teste depois de A1–A12 e P2):"
+ok "dados juntados sem apagar nada (merge)" \
+   "$(q "select finalidade||'|'||tipo_imovel||'|'||regiao||'|'||valor_max::int||'|'||financiamento||'|'||prazo||'|'||array_to_string(imoveis_interesse,',')||'|'||quer_alerta from leads where telefone='$TF5'")" \
+   "compra|casa|Bragança, Centro|200000|mcmv|ate_3_meses|FAKE-0001|true"
+ok "qualificado_em preenchido e status = em_atendimento_humano (trava ligada pelo P2)" \
+   "$(q "select (qualificado_em is not null)||'|'||status||'|'||humano_ativo||'|'||humano_motivo from leads where telefone='$TF5'")" \
+   "true|em_atendimento_humano|true|visita"
+ok "trava expira em ~24h (HANDOFF_EXPIRA_HORAS)" \
+   "$(q "select humano_ate between now() + interval '23 hours' and now() + interval '25 hours' from leads where telefone='$TF5'")" "t"
+ok "avisos: 1 qualificado, 1 alerta, 1 humano (A10 e A12 não repetiram)" \
+   "$(q "select string_agg(tipo||':'||status, ',' order by id) from avisos where telefone_lead='$TF5'")" \
+   "lead_qualificado:simulado,quer_alerta:simulado,pedido_humano:simulado"
+echo "-- texto do aviso de pedido humano (como vai chegar no seu WhatsApp na fase 7):"
+q "select texto from avisos where telefone_lead='$TF5' and tipo='pedido_humano'" | sed 's/^/   /'
+
+echo; echo "######## Cenários pelo WEBHOOK (caminho do WhatsApp, sem envio e sem IA)"
+W=$(docker exec $T node -e 'fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(r=>console.log(r.status))')
+echo "webhook registrado no descartável: HTTP $W"
+N=0
+envia() {  # $1 telefone, $2 texto ("" = áudio)
+  N=$((N+1))
+  docker exec -e TEL="$1" -e TXT="$2" -e MID="TESTE-F5-$RUN-$N" $T node -e '
+const e=process.env; const audio=!e.TXT;
+const data={key:{remoteJid:e.TEL+"@s.whatsapp.net",fromMe:false,id:e.MID},pushName:"Lead Teste",
+ message: audio?{audioMessage:{seconds:3}}:{conversation:e.TXT}, messageType: audio?"audioMessage":"conversation",
+ messageTimestamp:Math.floor(Date.now()/1000)};
+fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json"},
+ body:JSON.stringify({event:"messages.upsert",instance:"principal",data})}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));'
+}
+conta() { q "select count(*) from interacoes where telefone='$1' and id > $A"; }
+manda() {  # manda e espera a interação ser registrada
+  local antes; antes=$(conta "$1"); envia "$1" "$2"
+  for i in $(seq 1 30); do [ "$(conta "$1")" -gt "$antes" ] && return 0; sleep 1; done
+  echo "  (sem registro em 30 s)"; return 1; }
+ultima() { q "select $2 from interacoes where telefone='$1' and id > $A order by id desc limit 1"; }
+lead() { q "select $1 from leads where telefone='$L'"; }
+avisos() { q "select count(*) from avisos where telefone_lead='$L' and tipo='$1'"; }
+
+echo "-- R1: lead novo manda áudio"
+manda $L ""
+ok "R1 lead criado (status novo, nome do WhatsApp)" "$(lead "status||'|'||nome")" "novo|Lead Teste"
+ok "R1 resposta fixa de 'só texto', sem IA" "$(ultima $L "(resposta like 'Por enquanto%')::text||'|'||coalesce(array_to_string(tools_usadas,','),'')")" "true|"
+echo "-- H1: \"Quero falar com um atendente\" (pedido explícito, sem IA)"
+manda $L "Quero falar com um atendente"
+ok "H1 resposta fixa + ferramenta pedir_humano_direto" "$(ultima $L "(resposta like 'Claro! Um corretor%')::text||'|'||array_to_string(tools_usadas,',')")" "true|pedir_humano_direto"
+ok "H1 trava ligada (motivo pedido_atendente)" "$(lead "humano_ativo||'|'||humano_motivo||'|'||status")" "true|pedido_atendente|em_atendimento_humano"
+ok "H1 1 aviso de pedido humano" "$(avisos pedido_humano)" "1"
+echo "-- H2: mensagem com a trava ligada"
+manda $L "Oi, alguém aí?"
+ok "H2 silêncio (resposta vazia)" "$(ultima $L "coalesce(resposta,'NULL')||'|'||array_to_string(tools_usadas,',')")" "NULL|silencio_humano"
+echo "-- C0: o LEAD manda \"#bot on\" (não é admin)"
+manda $L "#bot on"
+ok "C0 não vira comando: continua em silêncio e travado" "$(ultima $L "array_to_string(tools_usadas,',')")|$(lead humano_ativo::text)" "silencio_humano|true"
+echo "-- C1: admin \"#status <lead>\""
+manda $ADM "#status $L"
+ok "C1 status mostra a pausa" "$(ultima $ADM "(resposta like '%Situação: pausado%')::text||'|'||array_to_string(tools_usadas,',')")" "true|comando"
+echo "-- C2: admin \"#bot on <lead>\""
+manda $ADM "#bot on $L"
+ok "C2 trava desligada, status recalculado" "$(lead "humano_ativo||'|'||status")" "false|novo"
+ok "C2 confirmação" "$(ultima $ADM "(resposta like '%reativado%')::text")" "true"
+echo "-- C3: admin \"#bot off (91) 90000-0099\" (número com máscara)"
+manda $ADM "#bot off (91) 90000-0099"
+ok "C3 trava manual ligada, sem aviso novo" "$(lead "humano_ativo||'|'||humano_motivo")|$(q "select count(*) from avisos where telefone_lead='$L'")" "true|manual|1"
+echo "-- C4: admin \"#bot xyz\""
+manda $ADM "#bot xyz"
+ok "C4 ajuda dos comandos" "$(ultima $ADM "(resposta like 'Comandos:%')::text")" "true"
+echo "-- H3: trava vencida (humano_ate no passado) e o lead manda áudio"
+q "update leads set humano_ate = now() - interval '1 minute' where telefone='$L'" >/dev/null
+manda $L ""
+ok "H3 trava solta e mensagem respondida" "$(lead humano_ativo::text)|$(ultima $L "(resposta like 'Por enquanto%')::text")" "false|true"
+ok "H3 1 aviso 'bot voltou'" "$(avisos handoff_expirou)" "1"
+echo "-- H4: outra mensagem depois (não repete o aviso)"
+manda $L ""
+ok "H4 continua 1 aviso 'bot voltou'" "$(avisos handoff_expirou)" "1"
+echo "-- texto do aviso 'bot voltou':"
+q "select texto from avisos where telefone_lead='$L' and tipo='handoff_expirou'" | sed 's/^/   /'
+
+echo; echo "######## Chamadas ao modelo (contadas nas execuções do descartável)"
+docker cp $S/contar-chamadas-llm.js $T:/tmp/cc.js >/dev/null
+docker exec $T node /tmp/cc.js | tee /tmp/f5c.out | grep -vE "^execução .*principal 0x \| reserva 0x$"
+ok "nenhuma execução do fluxo terminou com erro" "$(grep -c '(error)' /tmp/f5c.out)" "0"
+ok "0 chamadas ao OpenRouter" "$(grep -oE 'neste teste: [0-9]+' /tmp/f5c.out)" "neste teste: 0"
+
+# ---- limpeza: tudo o que este teste criou
+q "delete from avisos where telefone_lead in ('$L','$TF5')" >/dev/null
+q "delete from leads where telefone in ('$L','$TF5')" >/dev/null
+q "delete from interacoes where id > $A and telefone in ('$L','$ADM')" >/dev/null
+[ "$ADM_EXISTIA" = "0" ] && q "delete from leads where telefone='$ADM'" >/dev/null
+q "delete from mensagens_processadas where message_id like 'TESTE-%'" >/dev/null
+docker rm -f $T >/dev/null && echo; echo "limpo: lead falso, lead de teste, avisos e registros do teste; descartável removido"
+rm -f /tmp/f5t.out /tmp/f5a.out /tmp/f5c.out
+echo; [ $FALHAS -eq 0 ] && echo "RESULTADO: todas as checagens de banco/webhook passaram" || echo "RESULTADO: $FALHAS checagem(ns) FALHARAM"
+exit $FALHAS
