@@ -7,9 +7,9 @@
 | 1 | Planejamento | ✅ feito | Diagnóstico do ambiente e arquitetura completa, com o porquê de cada decisão (`ARQUITETURA.md`). |
 | 2 | Infraestrutura | ✅ feito | n8n (hoje 2.49.8, versão fixa) em `localhost:5678` + Postgres do agente, com backup e a mesma chave de criptografia. |
 | 3 | O portão, sem IA | ✅ feito e revisado por você no n8n | Webhook → filtro de segurança → deduplicação, com S0–S9 e T1–T10 passando (`docs/COMO-FUNCIONA.md`). |
-| 4 | O cérebro | 🔄 construída, prompt v2 pronto, falta o seu teste no chat | AI Agent 3.1 com Nemotron (principal) + Gemma (reserva), prompt v2 em `prompts/sistema-v2.md` (assistente "Clara", nome configurável), ferramentas `buscar_imoveis` e `ver_imovel` (publicadas) e memória por telefone. |
+| 4 | O cérebro | 🔄 v2 testada (7/7), v3 pronta, falta o seu reteste no chat | AI Agent 3.1 com Nemotron (principal) + Gemma (reserva), prompt v3 em `prompts/sistema-v3.md` (assistente "Clara", nome e link do site configuráveis), formatação do WhatsApp garantida em código, ferramentas `buscar_imoveis` e `ver_imovel` (publicadas) e memória por telefone. |
 | 5 | Qualificação e humano | ⬜ falta | Salvar o lead com a qualificação, aviso no seu número (lead qualificado / pediu humano) e trava `humano_ativo`. |
-| 6 | Imóveis reais | ⬜ falta | Rota `/api/imoveis.json` no site (tarefa sua, no repo do site) e troca do catálogo fake pelo HTTP Request. |
+| 6 | Imóveis reais | ⬜ falta | Rota `/api/imoveis.json` no site (tarefa sua, no repo do site) e troca do catálogo fake pelo HTTP Request. Incluir um campo claro de **vagas cobertas** (ex.: `vagas_cobertas`), porque "vagas: 2" + "Garagem coberta" levou a IA a dizer "2 vagas cobertas". |
 | ⚠️ | Antes da fase 7: rotação de segredos | ⬜ falta | Com backup antes: trocar `N8N_ENCRYPTION_KEY` (recriptografando as credenciais), `AGENTE_DB_PASSWORD` e `EVOLUTION_API_KEY` (hoje fraca). |
 | 7 | Ligar no WhatsApp | ⬜ falta | Reconectar o QR Code, apontar o webhook da `principal` para a 5678 (com seu OK), corrigir a URL da credencial da Evolution (`host.docker.internal:8081`) e testar com o seu número. |
 | 8 | Portfólio | ⬜ falta | Vídeo de demonstração, README do projeto e publicação na Workana. |

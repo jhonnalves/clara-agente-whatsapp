@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const raiz = path.join(__dirname, '..');
 
-const VERSAO = 'sistema-v2.md';
+const VERSAO = 'sistema-v3.md';
 const arquivo = fs.readFileSync(path.join(raiz, 'prompts', VERSAO), 'utf8').replace(/\r\n/g, '\n');
 const linhas = arquivo.split('\n');
 const iMarca = linhas.findIndex(l => l.trim() === '=== PROMPT ===');
@@ -39,6 +39,7 @@ checa('nenhuma linha do cabeçalho aparece no nó', vazadas.length === 0, vazada
 // 2. Texto idêntico ao arquivo (desfaz as expressões de volta para os marcadores).
 const desfeito = noPrompt.replace(/^=/, '')
   .replace(/\{\{ \$env\.ASSISTENTE_NOME[^}]*\}\}/g, '[[ASSISTENTE]]')
+  .replace(/\{\{ \(\$env\.SITE_URL[^}]*\}\}/g, '[[SITE]]')
   .replace(/\{\{ \$now[^}]*\}\}/g, '[[AGORA]]')
   .replace(/\{\{ \$json\.nome[^}]*\}\}/g, '[[NOME]]');
 checa('texto do nó = texto do arquivo, palavra por palavra', desfeito === corpo,
@@ -48,5 +49,6 @@ checa('nó começa com "Você é a"', noPrompt.startsWith('=Você é a '));
 // 3. Marcadores
 checa('não sobrou [[...]] no nó', !/\[\[[A-Z]+\]\]/.test(noPrompt));
 checa('nome da assistente vem de $env.ASSISTENTE_NOME (2 vezes)', (noPrompt.match(/\$env\.ASSISTENTE_NOME/g) || []).length === 2);
+checa('link do site vem de $env.SITE_URL (2 vezes: busca vazia e erro)', (noPrompt.match(/\$env\.SITE_URL/g) || []).length === 2);
 
 process.exit(falhas ? 1 : 0);

@@ -401,12 +401,13 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v2.md"
+PROMPT_VERSAO = "sistema-v3.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
 MARCADORES = {
     "[[ASSISTENTE]]": "{{ $env.ASSISTENTE_NOME || 'Clara' }}",
+    "[[SITE]]": "{{ ($env.SITE_URL || '').replace(/\\/$/, '') }}",
     "[[AGORA]]": "{{ $now.setZone('America/Belem').setLocale('pt-BR').toFormat(\"cccc, dd/MM/yyyy 'às' HH:mm\") }}",
     "[[NOME]]": "{{ $json.nome || 'não informado' }}",
 }
@@ -468,6 +469,19 @@ return { json: {
   modelo: $env.LLM_MODEL,
   erro: String(msg).slice(0, 500),
 } };
+"""
+
+JS_FORMATAR_WHATSAPP = r"""// FORMATAR PARA WHATSAPP: regra de formatação garantida no CÓDIGO.
+// O prompt pede *negrito* com UM asterisco, mas o modelo às vezes manda **negrito**
+// (padrão Markdown), que no WhatsApp aparece com os asteriscos sobrando.
+// Só mexe em duas coisas; o resto do texto (links, listas, emojis) fica igual.
+const original = String($json.output ?? '');
+const formatado = original
+  // **texto** -> *texto*  (não atravessa linhas, para não juntar trechos distantes)
+  .replace(/\*\*([^*\n]+?)\*\*/g, '*$1*')
+  // "# Título", "## Título"... no INÍCIO da linha -> "Título"  ("#1" ou "site/#x" ficam)
+  .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '');
+return { json: { ...$json, output: formatado } };
 """
 
 JS_SO_TEXTO = r"""// Áudio, imagem, figurinha... ficam para uma etapa futura. Responde sem chamar a IA
@@ -597,6 +611,8 @@ main_nodes = [
         "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, "
         "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado.",
         [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: FAKE-0001).")]),
+    node("Formatar para WhatsApp", "n8n-nodes-base.code", 2, [2840, -100],
+         {"mode": "runOnceForEachItem", "jsCode": JS_FORMATAR_WHATSAPP}),
     node("Resposta da IA", "n8n-nodes-base.code", 2, [2700, -100],
          {"mode": "runOnceForEachItem", "jsCode": JS_RESPOSTA_IA}),
     node("Resposta de erro", "n8n-nodes-base.code", 2, [2700, 80],
@@ -614,7 +630,7 @@ main_nodes = [
                    "**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter.\n"
                    "**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n"
                    "**Nada aqui envia WhatsApp.** O envio entra na fase 7.\n"
-                   "Prompt: `prompts/sistema-v1.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
+                   "Prompt: `prompts/sistema-v3.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
 main = {
     "id": WF_MAIN, "name": "Agente Terra Firme - v1", "active": False,
@@ -639,7 +655,8 @@ main = {
             ("É texto?", "Resposta: só texto", 1),
             ("Agente Terra Firme", "Resposta da IA", 0),
             ("Agente Terra Firme", "Resposta de erro", 1),
-            ("Resposta da IA", "Registrar interação", 0),
+            ("Resposta da IA", "Formatar para WhatsApp", 0),
+            ("Formatar para WhatsApp", "Registrar interação", 0),
             ("Resposta de erro", "Registrar interação", 0),
             ("Resposta: só texto", "Registrar interação", 0),
         ),
