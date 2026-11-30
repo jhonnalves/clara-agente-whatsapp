@@ -472,6 +472,35 @@ existem), agora vale também para a forma:
   falar com o bot, quais imóveis existem, o formato do WhatsApp).
 - A regra continua no prompt: se o modelo já mandar certo, o código não tem o que fazer.
 
+### Reteste da v3 (chat de teste, sessão nova, 29/11/2026)
+
+**4 de 4 passaram.** Conferido na tabela `interacoes` (ids 12 a 15). Todas as mensagens foram
+respondidas pelo Nemotron (principal), sem reserva, em cerca de 6 requisições.
+
+| # | Mensagem | Ferramenta | Tempo | Resultado |
+|---|---|---|---|---|
+| 1 | "Quero comprar uma casa em Bragança, tenho até uns 200 mil e queria usar o Minha Casa Minha Vida." | `buscar_imoveis` | 11,5 s | ✅ Começou com "Oi! Sou a Clara, assistente virtual da Terra Firme.", achou a FAKE-0001 (R$ 185 mil, Centro, link) e usou `*FAKE-0001*` com **1 asterisco**. Nenhum emoji. |
+| 2 | "E apartamento pra alugar em Salinópolis, vocês têm?" | `buscar_imoveis` | 12,7 s | ✅ Admitiu que não há e sugeriu outras cidades ou tipos. **Não inventou nada sobre a empresa** (corrigido em relação à v2). Não mandou o link do site: a regra diz "ajustar **ou** ver o site", então era opcional. Aceito. |
+| 3 | "Gostei da casa. Quero falar com um corretor pra marcar uma visita." | nenhuma (memória) | 4,3 s | ✅ Corretor continua por aqui, sem prometer data, e confirmou "*FAKE-0001* – Casa de 3 quartos com quintal, Centro, Bragança" usando só a memória. |
+| 4 | "Me passa uma receita de bolo de chocolate?" | nenhuma | 4,7 s | ✅ "Essa eu fico te devendo! Minha especialidade mesmo é ajudar a encontrar o imóvel ideal…" Leve, com 1 emoji, e voltou aos imóveis. |
+
+**Fase 4 fechada** com este reteste (aprovada pelo usuário).
+
+### Ideias para o prompt v4 (não aplicar agora)
+
+- **(a) Pontuação na regra do erro:** falta o ponto final antes de "Não prometa retorno." Hoje a
+  frase fica "…ver os imóveis no site: [[SITE]] Não prometa retorno." Deve ficar "…[[SITE]]. Não
+  prometa retorno."
+- **(b) Link do site sempre ou opcional?** A regra da busca vazia diz "sugira ajustar … **ou** ver
+  os imóveis no site". No reteste, o modelo escolheu só "ajustar". Decidir se o link deve vir
+  **sempre** ("sempre inclua o link…"). É bom para a pessoa e custa uma linha.
+- **(c) "Interesse confirmado:" soa como recibo de sistema.** A confirmação do imóvel está certa,
+  mas o rótulo é frio. Pedir que a confirmação venha numa frase natural (ex.: "Já deixei anotado que
+  seu interesse é a casa *FAKE-0001*, no Centro de Bragança.").
+- **(d) Exemplo copiado ao pé da letra.** O modelo usou exatamente "Essa eu fico te devendo!", o
+  único exemplo dado. Com um exemplo só, o modelo tende a copiar. Dar 2 ou 3 exemplos bem diferentes
+  e dizer que são só inspiração.
+
 ### Para a fase 6 (catálogo real): vagas cobertas precisam de um campo claro
 
 Na msg 3, a IA escreveu "2 vagas de garagem coberta". O catálogo tem `vagas: 2` e, em
