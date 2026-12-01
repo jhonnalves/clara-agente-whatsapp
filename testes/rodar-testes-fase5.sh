@@ -90,7 +90,7 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("
 echo; echo "######## S0–S9 (segurança: param ANTES da IA)"
 cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh
 
-echo; echo "######## A1–A12 e P1–P2: ferramentas da fase 5, chamadas direto (sem IA)"
+echo; echo "######## A1–A12 e P1–P3: ferramentas da fase 5, chamadas direto (sem IA)"
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesFase5 --rawOutput 2>/dev/null > /tmp/f5a.out
 TF5=$(docker exec -i $T node -e '
 let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("Error executing workflow");
@@ -102,7 +102,7 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("
  console.error("TOTAL:", out.filter(r=>r.resultado==="PASSOU").length+"/"+out.length, "passaram");
  console.log(out[0]?.telefone ?? "ERRO");});' < /tmp/f5a.out)
 echo "telefone de teste: $TF5"
-echo "-- estado final no banco (lead de teste depois de A1–A12 e P2):"
+echo "-- estado final no banco (lead de teste depois de A1–A12 e P1–P3):"
 ok "dados juntados sem apagar nada (merge)" \
    "$(q "select finalidade||'|'||tipo_imovel||'|'||regiao||'|'||valor_max::int||'|'||financiamento||'|'||prazo||'|'||array_to_string(imoveis_interesse,',')||'|'||quer_alerta from leads where telefone='$TF5'")" \
    "compra|casa|Bragança, Centro|200000|mcmv|ate_3_meses|FAKE-0001|true"
@@ -111,11 +111,13 @@ ok "qualificado_em preenchido e status = em_atendimento_humano (trava ligada pel
    "true|em_atendimento_humano|true|visita"
 ok "trava expira em ~24h (HANDOFF_EXPIRA_HORAS)" \
    "$(q "select humano_ate between now() + interval '23 hours' and now() + interval '25 hours' from leads where telefone='$TF5'")" "t"
-ok "avisos: 1 qualificado, 1 alerta, 1 humano (A10 e A12 não repetiram)" \
+ok "avisos: 1 qualificado, 1 alerta, 2 humano (A10 e A12 não repetiram; P3 mudou o pedido e passou)" \
    "$(q "select string_agg(tipo||':'||status, ',' order by id) from avisos where telefone_lead='$TF5'")" \
-   "lead_qualificado:simulado,quer_alerta:simulado,pedido_humano:simulado"
+   "lead_qualificado:simulado,quer_alerta:simulado,pedido_humano:simulado,pedido_humano:simulado"
+ok "P3: os 2 avisos de pedido humano têm chaves diferentes e o 2º traz o resumo novo" \
+   "$(q "select (count(distinct chave_unica)=2 and bool_or(texto like '%domingo à tarde%'))::text from avisos where telefone_lead='$TF5' and tipo='pedido_humano'")" "true"
 echo "-- texto do aviso de pedido humano (como vai chegar no seu WhatsApp na fase 7):"
-q "select texto from avisos where telefone_lead='$TF5' and tipo='pedido_humano'" | sed 's/^/   /'
+q "select texto from avisos where telefone_lead='$TF5' and tipo='pedido_humano' order by id limit 1" | sed 's/^/   /'
 
 echo; echo "######## Cenários pelo WEBHOOK (caminho do WhatsApp, sem envio e sem IA)"
 W=$(docker exec $T node -e 'fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(r=>console.log(r.status))')

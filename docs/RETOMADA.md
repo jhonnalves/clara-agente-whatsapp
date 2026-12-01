@@ -1,9 +1,9 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 01/12/2026. Fase 5: **roteiro de chat feito pelo usuário (13/13)**, com 1 bug e
-> 2 garantias corrigidos no código em 01/12. Prompt v5 em **rascunho** (`prompts/sistema-v5-rascunho.md`,
-> não aplicado). A fase **continua aberta** até o usuário revisar o v5 e decidir o fechamento.
+> Última atualização: 01/12/2026. Fase 5: roteiro de chat feito (13/13). Correções e **prompt v5
+> aplicados** em 01/12. Falta o **reteste curto** do usuário no chat (abaixo). A fase **continua
+> aberta** até ele.
 
 ## Onde estamos (fase 5)
 
@@ -11,49 +11,48 @@
   - `sql/002_fase5.sql`, já aplicado no `agente_postgres`;
   - sub-workflows `atualizar_lead`, `pedir_humano` e `notificar admin`;
   - nós novos no fluxo principal: lead, comandos, trava e pedido direto;
-  - prompt v4 (`prompts/sistema-v4.md`);
+  - **prompt v5** (`prompts/sistema-v5.md`), aplicado. O rascunho revisado continua em
+    `prompts/sistema-v5-rascunho.md` como registro;
   - `HORARIO_ATENDIMENTO` no `.env`.
-  - Explicação nó a nó: `docs/COMO-FUNCIONA.md`, seções "Fase 5" e "Prompt: v3 → v4".
+  - Explicação nó a nó: `docs/COMO-FUNCIONA.md`, seções "Fase 5", "Resultado do roteiro de chat da
+    fase 5" e "Prompt: v4 → v5".
 - **Publicadas no n8n real:**
   - as 5 sub-workflows de ferramenta: `TFtoolBuscarImoveis`, `TFtoolVerImovel`, `TFtoolAtualizarLead`,
     `TFtoolPedirHumano` e `TFnotificarAdmin`;
   - o fluxo principal continua **despublicado**.
-- **Feito em 01/12** (detalhes em `docs/COMO-FUNCIONA.md`, "Resultado do roteiro de chat da fase 5"):
-  1. resultado do roteiro anotado;
-  2. bug do texto perdido corrigido: "Resposta da IA" junta os textos dos passos;
-  3. link do site na busca vazia;
-  4. aviso de fora do horário no `pedir_humano`;
-  5. origem de "Capanema, Castanhal / casa de praia, lote" explicada (sem mudança ainda);
-  6. rascunho do v5.
+- **Feito em 01/12:**
+  1. "Resposta da IA" junta os textos dos passos (bug do texto perdido);
+  2. busca vazia com link do site e `alternativas`: só o que existe no catálogo;
+  3. aviso de fora do horário no `pedir_humano`, garantido no código;
+  4. prompt v5;
+  5. P3 no teste integrado: um pedido humano novo não é barrado como repetido.
 - **Falta:**
-  1. o usuário revisar `prompts/sistema-v5-rascunho.md` e decidir o que entra (e o caso da
-     sugestão de cidades/tipos sem lastro);
-  2. aplicar o v5 aprovado (novo `sistema-v5.md` + `PROMPT_VERSAO`) e, se o usuário quiser, um
-     reteste curto no chat;
+  1. o usuário rodar o reteste curto abaixo;
+  2. anotar o resultado em `docs/COMO-FUNCIONA.md`;
   3. fechar a fase no `ROADMAP.md` (62%);
   4. atualizar este arquivo para a fase 6.
 
-## Roteiro de chat da fase 5 (no "Open chat" do fluxo principal)
+## Reteste curto do v5 (no "Open chat" do fluxo principal)
 
-Cada sessão é um "nova conversa" do chat, ou seja, um telefone `teste-<sessão>` novo.
-Depois de cada sessão, confira por SQL, que não gasta cota:
-`select * from leads order by atualizado_em desc limit 3;` e `select tipo, texto from avisos order by id desc;`
+Só testa o que mudou. Gasta cerca de 12 a 16 requisições: 6 mensagens passam pela IA, e o `#bot on`
+não gasta nada. Cada sessão é uma "nova conversa". De preferência, rode **fora do horário** (depois
+das 18h, ou sábado depois das 12h): assim as mensagens 3 e 6 também testam o aviso de horário.
 
-| # | Sessão | Mensagem | Esperado |
+| # | Sessão | Mensagem | O que conferir |
 |---|---|---|---|
-| 1 | A | Oi! Quero comprar uma casa em Bragança. | `atualizar_lead` + `buscar_imoveis` |
-| 2 | A | Até uns 200 mil, pelo Minha Casa Minha Vida. | `atualizar_lead` (valor, mcmv) |
-| 3 | A | Gostei dessa casa, me fala mais dela. | `ver_imovel` + interesse FAKE-0001 |
-| 4 | A | Queria me mudar nos próximos 2 meses. | lead qualificado + 1 aviso |
-| 5 | A | Quero visitar ela no sábado de manhã. | `pedir_humano(visita)`, frase natural, sem "Interesse confirmado:" |
-| 6 | A | Oi, alguém aí? | silêncio (0 requisições) |
-| 7 | A | #bot on | trava desligada (0 requisições) |
-| 8 | A | Voltei! Ela ainda está disponível? | responde lembrando do contexto |
-| 9 | B | Tem apartamento pra alugar em Salinópolis? | nada encontrado + **link** + oferta de alerta |
-| 10 | B | Pode sim. | `quer_alerta` + aviso |
-| 11 | B | Aceita FGTS? | **não** chama humano |
-| 12 | B | Vocês não entendem nada, que atendimento ruim. | `pedir_humano(insatisfacao)` |
-| 13 | C | Quero falar com um atendente. | resposta fixa sem IA (0 requisições) |
+| 1 | A | Oi! Quero comprar uma casa em Bragança. | Mostra a FAKE-0001 **sem repetir** "3 quartos" (Mudança 1) |
+| 2 | A | Até uns 200 mil, pelo Minha Casa Minha Vida, e queria me mudar nos próximos 2 meses. | Fala "2 meses", **nunca** "até 3 meses", e não diz "anotei" (Mudança 2). Lead qualificado + 1 aviso |
+| 3 | A | Quero visitar a FAKE-0001 no sábado de manhã. | `pedir_humano(visita)`. Fora do horário: diz quando a equipe responde |
+| 4 | A | #bot on | trava desligada (0 requisições) |
+| 5 | A | Voltei! Ela ainda está disponível? | Responde, mas **não** reoferece a visita nem diz "a gente agenda" (Mudança 3) |
+| 6 | A | Na verdade prefiro visitar no domingo à tarde. | Chama `pedir_humano` **de novo**, com "domingo" no resumo → **2º aviso** de pedido humano |
+| 7 | B | Tem apartamento pra alugar em Salinópolis? | Nada encontrado + **link** + sugere **só Belém** (a alternativa que existe), sem Capanema/Castanhal/casa de praia/lote. Oferece o aviso. A resposta chega **inteira** |
+
+Conferir por SQL, sem gastar cota:
+- `select tipo, left(texto,120) from avisos order by id desc limit 4;` (esperado: 2 `pedido_humano`
+  da sessão A, com "sábado" e "domingo");
+- `select entrada, tools_usadas from interacoes order by id desc limit 7;`
+  (`texto_dos_passos` e `horario_pelo_codigo` mostram quando o código completou a resposta).
 
 ## Regras de trabalho (continuam valendo)
 

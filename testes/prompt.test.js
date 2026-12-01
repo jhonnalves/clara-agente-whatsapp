@@ -9,7 +9,9 @@ const fs = require('fs');
 const path = require('path');
 const raiz = path.join(__dirname, '..');
 
-const VERSAO = 'sistema-v4.md';
+// A versão vem do PRÓPRIO gerador (PROMPT_VERSAO), para o teste nunca conferir um arquivo diferente do usado.
+const VERSAO = fs.readFileSync(path.join(raiz, 'n8n', 'gerar_workflows.py'), 'utf8').match(/^PROMPT_VERSAO = "([^"]+)"/m)[1];
+console.log('prompt em uso:', VERSAO);
 const arquivo = fs.readFileSync(path.join(raiz, 'prompts', VERSAO), 'utf8').replace(/\r\n/g, '\n');
 const linhas = arquivo.split('\n');
 const iMarca = linhas.findIndex(l => l.trim() === '=== PROMPT ===');
@@ -56,5 +58,14 @@ checa('link do site vem de $env.SITE_URL (2 vezes: busca vazia e erro)', (noProm
 checa('horário vem de $env.HORARIO_ATENDIMENTO (1 vez, no contexto)', (noPrompt.match(/\$env\.HORARIO_ATENDIMENTO/g) || []).length === 1);
 checa('perfil salvo vem de $json.resumo_lead (1 vez, no contexto)', (noPrompt.match(/\$json\.resumo_lead/g) || []).length === 1);
 checa('prompt cita as ferramentas atualizar_lead e pedir_humano', /atualizar_lead/.test(noPrompt) && /pedir_humano/.test(noPrompt));
+// v5 (fase 5, depois do roteiro de chat)
+checa('v5 é o prompt em uso', VERSAO === 'sistema-v5.md');
+checa('busca vazia: só sugere o que veio em "alternativas"', noPrompt.includes('Só sugira cidade ou tipo que a ferramenta devolveu em alternativas. Se não veio nenhuma, ofereça o site e o aviso.'));
+checa('busca vazia: a sugestão livre "(outra cidade, outro valor)" saiu', !noPrompt.includes('outra cidade, outro valor'));
+checa('mudança 1: não repetir informação', noPrompt.includes('Não repita na mesma mensagem uma informação que já apareceu'));
+checa('mudança 2: palavras da pessoa', noPrompt.includes('use as palavras DELA'));
+checa('mudança 3: não reoferecer + pedir de novo se mudar', noPrompt.includes('Nunca diga "a gente agenda"') &&
+  noPrompt.includes('chame pedir_humano de novo, com a mudança no resumo'));
+checa('coerência do horário: exceção para a frase da pedir_humano', noPrompt.includes('A única exceção é a frase sobre o horário que a ferramenta pedir_humano devolver'));
 
 process.exit(falhas ? 1 : 0);

@@ -210,7 +210,7 @@ Configurações que economizam a cota de 50 requisições por dia:
   confuso fique em loop queimando a cota.
 - **Sem streaming:** a resposta chega inteira, o que é mais simples de registrar.
 
-**Prompt:** vem de `prompts/sistema-v4.md` (v1 a v3 continuam no repo, para comparar). O gerador
+**Prompt:** vem de `prompts/sistema-v5.md` (v1 a v4 continuam no repo, para comparar). O gerador
 (`n8n/gerar_workflows.py`) copia para o nó **só o texto depois da linha `=== PROMPT ===`** e troca:
 - `[[ASSISTENTE]]` pelo nome em `ASSISTENTE_NOME` (lido na hora: trocar o nome = mudar o `.env`);
 - `[[SITE]]` pelo endereço em `SITE_URL` (sem barra no final), também lido na hora;
@@ -485,6 +485,22 @@ https://wa.me/5591999998888
     campo `link_site` o repete. Sem `SITE_URL`, nenhum link é inventado.
     - *Por quê:* na 2ª tentativa da msg 9 do roteiro da fase 5, a IA esqueceu o link, embora o
       prompt mandasse incluir. Com o link na resposta da ferramenta, ela só precisa repassar.
+  - **Alternativas na busca vazia (desde 01/12/2026):** o campo `alternativas` traz no máximo 3
+    opções que **existem** no catálogo, cada uma com `cidade`, `tipo`, `finalidade` (na língua do
+    lead: "compra", não "venda"), `quantidade` e `motivo`. São de dois tipos, nesta ordem:
+    1. mesma finalidade (e mesmo tipo, se a pessoa disse) em **outra cidade**;
+    2. mesma finalidade na **mesma cidade**, com **outro tipo** (só quando a pessoa disse cidade e
+       tipo).
+    - Sem nada parecido, a lista vem vazia, e a `mensagem` diz "não sugira outra cidade nem outro
+      tipo".
+    - **Valor, quartos e forma de pagamento continuam valendo** nas alternativas. *Por quê:* sugerir
+      um imóvel fora do orçamento ou que não aceita MCMV não ajuda a pessoa.
+    - O prompt v5 manda a IA sugerir **só** o que veio aqui.
+    - *Por quê:* na msg 9 a IA sugeriu Capanema, Castanhal, casa de praia e lote, que não existem
+      no catálogo FAKE. Ela tirou isso das listas do que a imobiliária atende. Agora o código entrega
+      o que existe, e o prompt proíbe o resto: duas camadas.
+    - Testes offline AL1–AL10 (`tool-buscar-imoveis.test.js`), incluindo um catálogo maior para
+      conferir o agrupamento, o limite de 3, a ordem e que imóvel reservado não entra.
 - **Por que filtrar em código e não deixar a IA filtrar?** Comparar números e textos é um trabalho
   **exato**, e LLMs erram aritmética e inventam. A IA só escolhe **os parâmetros**. O código decide
   **o que existe**. Isso é o que impede o bot de oferecer um imóvel que não está no catálogo.
@@ -591,6 +607,9 @@ OpenRouter.**
   - por isso o n8n recusou `atualizar_lead` e `pedir_humano`, que dependem dele, e o fluxo principal;
   - **correção no script:** publica com até 3 tentativas e **para** se alguma não publicar. Também
     confere que há 6 workflows ativos.
+- **2ª rodada de 01/12 (prompt v5, `alternativas` e P3): tudo passou, 0 chamadas.** Resultados: T1–T10
+  10/10, S0–S9 20/20, A1–A12/P1–P3 15/15 + 5 checagens no banco (incluindo a do P3: 2 avisos de
+  pedido humano, com chaves diferentes), webhook 15/15 e os 6 workflows ativos na 1ª tentativa.
 - Dica de log: rodando pelo Windows, redirecione **dentro** do WSL
   (`wsl -e bash -c "... > /tmp/x.log 2>&1"`). Redirecionado de fora, o stderr sobrescreve o começo
   do arquivo.
@@ -649,10 +668,14 @@ registro não conta. As tentativas que contam são as das conversas novas (regis
 
    A regra do prompt "sugira ajustar (outra cidade, outro valor)" fez a IA montar a sugestão com
    essas listas, sem buscar antes. É o primeiro caso de **sugestão sem lastro no catálogo**: ela não
-   inventou imóvel, mas sugeriu cidade e tipo que podem não ter nada. Nada foi alterado ainda; fica
-   para a revisão do prompt v5.
-5. **Ajustes de prompt (msgs 1, 4 e 8):** rascunho em `prompts/sistema-v5-rascunho.md`, com antes e
-   depois. **Não aplicado.** O prompt em uso continua o v4.
+   inventou imóvel, mas sugeriu cidade e tipo que podem não ter nada.
+   - **Resolvido em duas camadas (01/12, com OK do usuário):**
+     - no código, `buscar_imoveis` devolve `alternativas` que existem (ver "Filtrar imóveis");
+     - no prompt v5, a IA só pode sugerir o que veio ali.
+   - As listas de cidades e tipos continuam no prompt e nas descrições: elas dizem o que a
+     imobiliária **atende**, não o que está disponível.
+5. **Ajustes de prompt (msgs 1, 4 e 8):** rascunho em `prompts/sistema-v5-rascunho.md`, revisado
+   pelo usuário e aplicado como `prompts/sistema-v5.md` (ver "Prompt: v4 → v5").
 6. **"2 vagas cobertas" (msg 3):** o mesmo caso da v3. Fica para a fase 6 (campo `vagas_cobertas`),
    já anotado no `ROADMAP.md`.
 
@@ -863,6 +886,32 @@ cadastro e chamar um corretor. O prompt diz quando usar cada uma e, principalmen
 usar, porque chamar humano à toa cala o bot por 24h. As garantias continuam no código: o telefone
 não vem da IA, o banco calcula quem está qualificado, a trava é conferida antes da IA e o pedido
 explícito de 'quero um atendente' nem passa por ela."
+
+---
+
+## Prompt: v4 → v5
+
+A v5 (`prompts/sistema-v5.md`) nasceu do roteiro de chat da fase 5 (30/11/2026). O rascunho, com
+antes e depois, ficou em `prompts/sistema-v5-rascunho.md` como registro. O usuário revisou o rascunho
+com o Claude e o aprovou em 01/12/2026, com um acréscimo na mudança 3 e a regra nova de busca vazia.
+O teste `prompt.test.js` lê a versão do próprio gerador (`PROMPT_VERSAO`) e confere cada mudança.
+
+| Mudança | Onde | O que corrige |
+|---|---|---|
+| Não repetir na mesma mensagem uma informação que já apareceu | Estilo | msg 1: título "3 quartos" + "tem 3 quartos" |
+| Categorias são só para o cadastro; falar com as palavras da pessoa | Salvar o perfil | msg 4: "2 meses" virou "até 3 meses" |
+| Depois que um corretor assumiu: não reoferecer o que já foi encaminhado, nunca "a gente agenda", e chamar `pedir_humano` de novo se a pessoa mudar o pedido | fim de "Chamar um corretor" | msg 8: "Quer que a gente agende a visita…?" |
+| Exceção: pode usar a frase de horário que a `pedir_humano` devolver | Regras absolutas | coerência com a garantia de horário no código |
+| Busca vazia: só sugerir cidade ou tipo que veio em `alternativas`; sem nenhuma, oferecer o site e o aviso. Sai o "sugira ajustar (outra cidade, outro valor)" | Regras absolutas | msg 9: sugeriu Capanema, Castanhal, casa de praia e lote, que não existem no catálogo |
+
+**"Pedir de novo" não é barrado como aviso repetido.**
+- A chave do aviso de pedido humano é `humano:<telefone>:<humano_desde>`, ou seja, uma por pausa.
+- Cada chamada de `pedir_humano` religa a trava com `humano_desde = now()`, gerando uma chave nova.
+  Por isso o corretor recebe a mudança.
+- O bloqueio do A12 é outro: a chave `alerta:<telefone>` vale uma vez por lead, só para "quer ser
+  avisado".
+- O teste integrado P3 confere: segundo pedido no mesmo lead = 2 avisos, com chaves diferentes, e o
+  2º traz o resumo novo.
 
 ---
 

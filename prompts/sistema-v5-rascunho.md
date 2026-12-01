@@ -1,5 +1,11 @@
 # Prompt v5: RASCUNHO para revisão (NÃO está em uso)
 
+> **Registro.** Revisado e aprovado pelo usuário em 01/12/2026. Mudanças 1, 2 e o ajuste de
+> coerência foram aprovados como estão. A mudança 3 foi aprovada com o acréscimo "Se a pessoa quiser
+> mudar o pedido (ex.: outro dia para a visita), chame pedir_humano de novo, com a mudança no
+> resumo". Entrou também a regra nova de busca vazia ("só sugira o que veio em alternativas"). O
+> texto aplicado está em `prompts/sistema-v5.md`.
+
 > Este arquivo **não** é lido pelo gerador: o prompt em uso continua `prompts/sistema-v4.md`
 > (`PROMPT_VERSAO` em `n8n/gerar_workflows.py`). Aqui estão **só as mudanças propostas**, com o texto
 > de antes (v4) e o de depois (v5), para revisar no chat antes de aprovar.

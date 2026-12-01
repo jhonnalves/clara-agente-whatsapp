@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v4.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v5.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -255,21 +255,54 @@ const fin = norm(p.financiamento);
 const querMcmv = fin === 'mcmv' || fin.includes('minha casa');
 const querFinanciamento = fin === 'financiamento' || fin.startsWith('financ');
 
-const encontrados = catalogo.imoveis
+// Filtros "do bolso" (valor, quartos, pagamento) valem SEMPRE, inclusive para as alternativas:
+// sugerir algo fora do orçamento não ajuda ninguém.
+const disponiveis = catalogo.imoveis
   .filter(i => i.status === 'disponivel')            // nunca oferece vendido/reservado
-  .filter(i => !finalidade || i.finalidade === finalidade)
-  .filter(i => !tipo || i.tipo === tipo)
-  .filter(i => !cidade || norm(i.cidade) === cidade)
   .filter(i => !precoMax || i.preco <= precoMax)
   .filter(i => !quartosMin || (i.quartos ?? 0) >= quartosMin)
   .filter(i => !querMcmv || i.elegivel_mcmv === true)
-  .filter(i => !querFinanciamento || i.aceita_financiamento === true)
+  .filter(i => !querFinanciamento || i.aceita_financiamento === true);
+
+const encontrados = disponiveis
+  .filter(i => !finalidade || i.finalidade === finalidade)
+  .filter(i => !tipo || i.tipo === tipo)
+  .filter(i => !cidade || norm(i.cidade) === cidade)
   .sort((a, b) => (b.destaque === true) - (a.destaque === true) || a.preco - b.preco);
+
+// ALTERNATIVAS (só quando não achou nada): opções que EXISTEM no catálogo, para a IA nunca
+// sugerir cidade ou tipo "de cabeça". Dois tipos, no máximo 3 no total:
+//  1) mesma finalidade (e mesmo tipo, se a pessoa disse) em OUTRA cidade;
+//  2) mesma finalidade na MESMA cidade, com OUTRO tipo (só se a pessoa disse a cidade).
+// Cada uma: cidade, tipo, finalidade (na língua do lead) e quantidade. Nada parecido = lista vazia.
+const ROTULO_TIPO = { casa_praia: 'casa de praia', lote_loteamento: 'lote', ponto_comercial: 'ponto comercial' };
+const ROTULO_FIN = { venda: 'compra' };
+function agrupa(lista, motivo) {
+  const g = new Map();
+  for (const i of lista) {
+    const k = `${i.cidade}|${i.tipo}|${i.finalidade}`;
+    if (!g.has(k)) g.set(k, { cidade: i.cidade, tipo: ROTULO_TIPO[i.tipo] ?? i.tipo,
+      finalidade: ROTULO_FIN[i.finalidade] ?? i.finalidade, quantidade: 0, motivo });
+    g.get(k).quantidade++;
+  }
+  return [...g.values()].sort((a, b) => b.quantidade - a.quantidade || a.cidade.localeCompare(b.cidade));
+}
+let alternativas = [];
+if (encontrados.length === 0) {
+  const mesmaFin = disponiveis.filter(i => !finalidade || i.finalidade === finalidade);
+  const outraCidade = agrupa(mesmaFin.filter(i => (!tipo || i.tipo === tipo) && (!cidade || norm(i.cidade) !== cidade)), 'outra cidade');
+  const outroTipo = cidade && tipo
+    ? agrupa(mesmaFin.filter(i => norm(i.cidade) === cidade && i.tipo !== tipo), 'outro tipo na mesma cidade') : [];
+  alternativas = [...outraCidade, ...outroTipo].slice(0, 3);
+}
 
 // Busca vazia: o link do site vem PRONTO na mensagem (garantia de código), para a IA só repassar.
 const site = String($env.SITE_URL || '').replace(/\/$/, '');
 const semResultado = 'Nenhum imóvel disponível com esse perfil no momento.' +
-  (site ? ` Inclua na resposta este link, onde o cliente vê o catálogo completo: ${site}` : '');
+  (site ? ` Inclua na resposta este link, onde o cliente vê o catálogo completo: ${site}` : '') +
+  (alternativas.length
+    ? ' Se for sugerir outra opção, sugira SÓ as que estão em "alternativas" (existem no catálogo).'
+    : ' Não há alternativa parecida no catálogo: não sugira outra cidade nem outro tipo.');
 
 // Resposta enxuta: só o que o agente precisa (economiza tokens e reduz invenção).
 const resumo = i => ({
@@ -288,6 +321,7 @@ return {
     resultados: encontrados.slice(0, 5).map(resumo),
     mensagem: encontrados.length === 0 ? semResultado : null,
     link_site: encontrados.length === 0 && site ? site : null,
+    alternativas,
   },
 };
 """
@@ -419,7 +453,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v4.md"
+PROMPT_VERSAO = "sistema-v5.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -1064,6 +1098,9 @@ const c = (caso, descricao, espera, params) => ({ json: { caso, descricao, esper
 return [
   c('P1', 'motivo inválido', 'erro', { motivo: 'xyz', resumo: 'teste' }),
   c('P2', 'visita (liga a trava, gera 1 aviso)', 'ok', { motivo: 'visita', resumo: 'Quer visitar a FAKE-0001 no sábado de manhã.' }),
+  // P3: a pessoa muda o pedido (outro dia). A chave do aviso é por pausa (humano_desde), então o
+  // pedido novo NÃO é barrado como repetido: o corretor recebe a mudança.
+  c('P3', 'muda o dia da visita (gera aviso NOVO, não é barrado)', 'ok', { motivo: 'visita', resumo: 'Mudou: quer visitar a FAKE-0001 no domingo à tarde.' }),
 ];
 """
 
@@ -1230,7 +1267,8 @@ main_nodes = [
     ferramenta("buscar_imoveis", WF_TOOL, "TF | tool buscar_imoveis (FAKE)", [3620, 640],
         "Busca imóveis DISPONÍVEIS no catálogo da Terra Firme. Use sempre antes de falar de qualquer "
         "imóvel. Preencha só o que a pessoa já disse; deixe vazio o que não sabe. Devolve até 5 imóveis "
-        "resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido.",
+        "resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido. "
+        "Se não achar nada, devolve em alternativas só opções que existem no catálogo (cidade, tipo, quantidade).",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se a pessoa ainda não disse."),
          ("tipo", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse."),
          ("cidade", "string", "Uma de: Belém, Bragança, Capanema, Castanhal, Salinópolis. Vazio se não disse."),
@@ -1283,7 +1321,7 @@ main_nodes = [
                    "No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n"
                    "**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n"
                    "**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n"
-                   "Prompt: `prompts/sistema-v4.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
+                   "Prompt: `prompts/sistema-v5.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
 main = {
     "id": WF_MAIN, "name": "Agente Terra Firme - v1", "active": False,

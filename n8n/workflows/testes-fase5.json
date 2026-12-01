@@ -74,7 +74,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Casos de pedir_humano, no MESMO telefone de teste.\nconst telefone = $('Casos atualizar_lead').first().json.telefone;\nconst c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });\nreturn [\n  c('P1', 'motivo inválido', 'erro', { motivo: 'xyz', resumo: 'teste' }),\n  c('P2', 'visita (liga a trava, gera 1 aviso)', 'ok', { motivo: 'visita', resumo: 'Quer visitar a FAKE-0001 no sábado de manhã.' }),\n];\n"
+        "jsCode": "// Casos de pedir_humano, no MESMO telefone de teste.\nconst telefone = $('Casos atualizar_lead').first().json.telefone;\nconst c = (caso, descricao, espera, params) => ({ json: { caso, descricao, espera, telefone, ...params } });\nreturn [\n  c('P1', 'motivo inválido', 'erro', { motivo: 'xyz', resumo: 'teste' }),\n  c('P2', 'visita (liga a trava, gera 1 aviso)', 'ok', { motivo: 'visita', resumo: 'Quer visitar a FAKE-0001 no sábado de manhã.' }),\n  // P3: a pessoa muda o pedido (outro dia). A chave do aviso é por pausa (humano_desde), então o\n  // pedido novo NÃO é barrado como repetido: o corretor recebe a mudança.\n  c('P3', 'muda o dia da visita (gera aviso NOVO, não é barrado)', 'ok', { motivo: 'visita', resumo: 'Mudou: quer visitar a FAKE-0001 no domingo à tarde.' }),\n];\n"
       }
     },
     {
