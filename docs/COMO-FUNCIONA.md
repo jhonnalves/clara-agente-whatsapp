@@ -250,6 +250,17 @@ Configurações que economizam a cota de 50 requisições por dia:
 
 - **Resposta da IA:** pega o texto e a lista de ferramentas usadas. Se o **reserva** rodou, o log
   registra `reserva: <modelo> (principal falhou)`, para a comparação de modelos ser honesta.
+  - **Junta os textos dos passos (correção de 01/12/2026).** Alguns modelos escrevem a resposta
+    no **mesmo passo** em que chamam uma ferramenta (texto + chamada juntos) e, depois da
+    ferramenta, só um complemento curto. O `output` do agente traz só esse último texto. O resto fica
+    em `intermediateSteps[].action.messageLog[].content`. O nó junta, **na ordem**, todos os textos
+    não vazios dos passos + o `output`, sem repetir (texto igual ou já contido em outro entra uma
+    vez só). Quando isso acontece, o log ganha a marca `texto_dos_passos` em `tools_usadas`.
+    - *Por quê:* na msg 9 do roteiro da fase 5, a resposta boa (com o link e a oferta de alerta)
+      ficou perdida, e a pessoa recebeu só "Se quiser ajustar a busca… é só me dizer. 😊".
+  - **Garante o aviso de horário.** Se `pedir_humano` devolveu `aviso_horario` (fora do horário) e
+    a resposta não diz **dia e hora** de volta, a frase pronta da ferramenta vai no fim. Marca no
+    log: `horario_pelo_codigo`.
 - **Resposta de erro:** os **dois** modelos falharam. A pessoa recebe "estou com uma instabilidade,
   pode mandar de novo?" em vez de silêncio. O erro real vai para o log.
 - **Resposta: só texto:** a resposta fixa para áudio e imagem.
@@ -363,7 +374,20 @@ Também monta o **resumo do perfil** (`resumo_lead`), que vai para o prompt no m
 | Ferramenta | Campos que a IA preenche | O que o código garante |
 |---|---|---|
 | `atualizar_lead` | finalidade, tipo_imovel, regiao, valor_min, valor_max, financiamento, prazo, imovel_interesse, quer_alerta | Valida e padroniza ("Comprar" → compra, "Minha casa minha vida" → mcmv, "fake-0001" → FAKE-0001). Valor fora da lista volta como `erro` explicando o que é aceito. Campo vazio **não apaga** o que já está salvo (merge). Interesse só acrescenta, sem repetir. `quer_alerta` só liga. Devolve `ok` + `falta_saber` (em português), para a IA escolher a próxima pergunta. |
-| `pedir_humano` | motivo (`pedido_atendente`, `visita`, `negociacao`, `fora_escopo`, `insatisfacao`), resumo | Liga a trava por 24h e registra o aviso para você. Devolve `ok`, e a IA escreve a mensagem final. |
+| `pedir_humano` | motivo (`pedido_atendente`, `visita`, `negociacao`, `fora_escopo`, `insatisfacao`), resumo | Liga a trava por 24h e registra o aviso para você. Devolve `ok`, e a IA escreve a mensagem final. Desde 01/12 também devolve `fora_do_horario` e, se for o caso, `aviso_horario` (ex.: "…a equipe te responde amanhã a partir das 8h."), calculado em código a partir do `HORARIO_ATENDIMENTO` e da hora de Belém. |
+
+- **Horário fora do expediente (desde 01/12/2026).** A ferramenta `pedir_humano` lê o
+  `HORARIO_ATENDIMENTO` (formato: trechos separados por vírgula, cada um com dias e uma faixa,
+  ex.: `seg. a sex. 8h–18h, sáb. 8h–12h`) e calcula se **agora** está fora e quando a equipe volta
+  ("hoje", "amanhã" ou "na segunda-feira", "a partir das 8h"). Se o texto não seguir o formato, ela
+  **não afirma nada**.
+  - **Onde a frase entra:** a ferramenta a manda para a IA usar. Se a IA não disser dia e hora, o
+    nó "Resposta da IA" acrescenta a frase. O caminho do pedido direto (sem IA) também a acrescenta.
+  - **Por que o cálculo fica na ferramenta e não no nó final:** é a ferramenta que sabe que o
+    corretor foi chamado **agora**. Um cálculo só, usado pelos dois caminhos (IA e pedido direto),
+    não deixa os dois divergirem. A IA não sabe calcular horário com segurança.
+  - **Por que a garantia fica no código:** a regra já estava no prompt v4 ("informe o horário"), e
+    a IA não cumpriu às 23:52 (msg 12). O prompt orienta; o código garante.
 
 - **O telefone NÃO é preenchido pela IA.** Nas duas ferramentas ele vem do fluxo
   (`{{ $json.telefone }}`). A IA nem vê esse campo, porque o esquema da ferramenta só tem os
@@ -457,6 +481,10 @@ https://wa.me/5591999998888
     Assim a IA pode corrigir a chamada.
   - Catálogo com `versao` diferente de 1 faz o nó **falhar alto**, em vez de responder com dados
     errados.
+  - **Busca vazia (desde 01/12/2026):** a `mensagem` já vem com o link do site (`SITE_URL`), e o
+    campo `link_site` o repete. Sem `SITE_URL`, nenhum link é inventado.
+    - *Por quê:* na 2ª tentativa da msg 9 do roteiro da fase 5, a IA esqueceu o link, embora o
+      prompt mandasse incluir. Com o link na resposta da ferramenta, ela só precisa repassar.
 - **Por que filtrar em código e não deixar a IA filtrar?** Comparar números e textos é um trabalho
   **exato**, e LLMs erram aritmética e inventam. A IA só escolhe **os parâmetros**. O código decide
   **o que existe**. Isso é o que impede o bot de oferecer um imóvel que não está no catálogo.
@@ -498,7 +526,8 @@ https://wa.me/5591999998888
 
 ### Fase 5, offline (`node testes/fase5.test.js`)
 
-Roda o código **exato** dos nós Code, lido dos JSONs gerados, sem n8n, banco ou IA. São 67 checagens:
+Roda o código **exato** dos nós Code, lido dos JSONs gerados, sem n8n, banco ou IA. São 91 checagens
+(eram 67; as 24 novas, de 01/12/2026, estão no fim da lista):
 - **decisão de caminho:** comandos, quem pode comandar, trava;
 - **pedido explícito:** 8 frases que devem acionar e 7 que **não** devem;
 - **resumo do lead para o prompt;**
@@ -506,7 +535,20 @@ Roda o código **exato** dos nós Code, lido dos JSONs gerados, sem n8n, banco o
 - **texto e chave** de cada aviso;
 - **respostas fixas;**
 - **ligação das peças:** inclusive "o telefone das ferramentas não vem da IA" e "nenhum workflow
-  tem nó de envio".
+  tem nó de envio";
+- **RI1–RI12, "Resposta da IA":**
+  - RI1 reproduz a msg 9: texto escrito junto com a chamada de `atualizar_lead` + complemento final.
+    Usa a mesma estrutura de `intermediateSteps` gravada pelo n8n na execução 1120.
+  - Os outros casos: mesmo texto em duas ferramentas, final que repete ou contém o texto do passo,
+    `content` em partes, caso comum sem mudança e resposta vazia.
+  - Também a garantia do horário: acrescenta, não repete, e não mexe dentro do horário nem em erro.
+- **HR1–HR11, horário do `pedir_humano`:** HR1 é o caso da msg 12 (segunda, 23:52 → "amanhã a partir
+  das 8h"). Os outros: dentro do horário, sábado à tarde → segunda, sábado cedo → hoje, sexta 18:00
+  em ponto, domingo, horário vazio ou fora do formato (não afirma nada) e "8h30".
+- **H5:** o pedido direto (sem IA) também acrescenta a frase de fora do horário.
+
+`node testes/tool-buscar-imoveis.test.js` ganhou L1–L4: busca vazia com o link do site, `SITE_URL`
+com barra no fim, `SITE_URL` vazio (sem link) e busca com resultado (sem mensagem).
 
 ### Fase 5, integrado e sem IA (`bash testes/rodar-testes-fase5.sh`, no WSL)
 
@@ -539,6 +581,80 @@ Sobe um n8n **descartável**, roda T1–T10, S0–S9, os casos A1–A12/P1–P2 
 - Nenhuma execução terminou com erro.
 - A 1ª tentativa foi interrompida por falta de memória no WSL. A rodada que valeu foi feita com o
   container do scraper parado temporariamente, com OK do usuário.
+
+**Rodada de 01/12/2026, depois das correções do roteiro de chat: tudo passou, 0 chamadas ao
+OpenRouter.**
+- Os mesmos números de 30/11: T1–T10 10/10, S0–S9 20/20, A1–A12/P1–P2 14/14 + 4, webhook 15/15.
+- Desta vez o scraper ficou ligado, porque havia memória livre (cerca de 2 GB).
+- A 1ª tentativa do dia falhou por causa do ambiente, não do código:
+  - logo depois de o descartável subir, a publicação do "notificar admin" falhou uma vez;
+  - por isso o n8n recusou `atualizar_lead` e `pedir_humano`, que dependem dele, e o fluxo principal;
+  - **correção no script:** publica com até 3 tentativas e **para** se alguma não publicar. Também
+    confere que há 6 workflows ativos.
+- Dica de log: rodando pelo Windows, redirecione **dentro** do WSL
+  (`wsl -e bash -c "... > /tmp/x.log 2>&1"`). Redirecionado de fora, o stderr sobrescreve o começo
+  do arquivo.
+
+### Resultado do roteiro de chat da fase 5 (rodado pelo usuário em 30/11/2026)
+
+Sessão A à tarde (13:50–14:23). Sessões B e C à noite (23:28–23:57). Modelo: Nemotron (principal)
+em todas, sem uso do reserva. **13/13 com o comportamento esperado**, mas com **1 bug de código** e
+alguns ajustes, listados abaixo. A fase 5 **não** foi fechada por causa deles.
+
+| # | Mensagem | Ferramentas (log) | Resultado | Observação |
+|---|---|---|---|---|
+| 1 | Oi! Quero comprar uma casa em Bragança. | atualizar_lead, buscar_imoveis | ✅ | Repetiu "3 quartos" (título + frase) → v5 |
+| 2 | Até uns 200 mil, pelo Minha Casa Minha Vida. | atualizar_lead, buscar_imoveis | ✅ | |
+| 3 | Gostei dessa casa, me fala mais dela. | ver_imovel, atualizar_lead | ✅ | Disse "2 vagas cobertas" → fase 6 (`vagas_cobertas`) |
+| 4 | Queria me mudar nos próximos 2 meses. | atualizar_lead | ✅ qualificou, aviso #11 | Respondeu "anotei: prazo de até 3 meses" → v5 |
+| 5 | Quero visitar ela no sábado de manhã. | pedir_humano | ✅ aviso #12 | Frase natural, sem "Interesse confirmado:" |
+| 6 | Oi, alguém aí? | silencio_humano | ✅ 0 requisições | |
+| 7 | #bot on | comando | ✅ 0 requisições | |
+| 8 | Voltei! Ela ainda está disponível? | ver_imovel | ✅ lembrou o contexto | Perguntou "Quer que a gente agende a visita…?" → v5 |
+| 9 | Tem apartamento pra alugar em Salinópolis? | buscar_imoveis (+ atualizar_lead) | ✅ na 3ª tentativa | 1ª: **bug** (texto perdido). 2ª: sem o link. Ver abaixo |
+| 10 | Pode anotar meu perfil sim. | atualizar_lead | ✅ quer_alerta, aviso #13 | |
+| 11 | Aceita FGTS? | (nenhuma) | ✅ não chamou humano | |
+| 12 | Vocês não entendem nada, que atendimento ruim. | pedir_humano | ✅ insatisfacao, aviso #14 | Às 23:52, não disse quando a equipe responde |
+| 13 | Quero falar com um atendente. | pedir_humano_direto | ✅ sem IA, aviso #15 | |
+
+A msg 9 foi mandada também na conversa da sessão A (registro 34), antes de abrir a sessão B. Esse
+registro não conta. As tentativas que contam são as das conversas novas (registros 35 e 36).
+
+**Achados e o que foi feito (01/12/2026):**
+
+1. **Bug: texto perdido (msg 9, 1ª tentativa, execução 1120).** O modelo escreveu a resposta
+   completa no mesmo passo em que chamou `atualizar_lead` (texto + chamada juntos). Depois da
+   ferramenta, escreveu só "Se quiser ajustar a busca… é só me dizer. 😊", e só isso chegou à pessoa.
+   A resposta boa ficou em `intermediateSteps[1].action.messageLog[0].content`.
+   - **Correção:** o nó "Resposta da IA" agora junta os textos dos passos + o final (seção 12).
+   - Teste offline RI1 reproduz o caso.
+2. **Garantia: link na busca vazia (msg 9, 2ª tentativa).** A IA não incluiu o link do site.
+   - **Correção:** a `mensagem` da `buscar_imoveis` já traz o link quando não acha nada ("Filtrar
+     imóveis").
+   - Testes L1–L4.
+3. **Garantia: horário fora do expediente (msg 12, 23:52).** A IA não avisou quando a equipe
+   responde.
+   - **Correção:** `pedir_humano` calcula a frase e o código a acrescenta se a IA não disser (seção
+     20).
+   - Testes HR1–HR11, RI8–RI12 e H5.
+4. **De onde veio "Capanema, Castanhal" e "casa de praia, lote" (msg 9).** Não veio de imóvel
+   nenhum: o catálogo FAKE só tem Bragança e Belém. São **listas do que a Terra Firme atende**, que a
+   IA lê em três lugares:
+   - **prompt v4, 1ª linha:** "imobiliária do nordeste do Pará (Belém, Bragança, Capanema, Castanhal
+     e Salinópolis)";
+   - **descrição do campo `cidade` da `buscar_imoveis`:** "Uma de: Belém, Bragança, Capanema,
+     Castanhal, Salinópolis";
+   - **descrição do campo `tipo`** (na `buscar_imoveis`) e de `tipo_imovel` (na `atualizar_lead`):
+     "casa, apartamento, casa de praia, lote, ponto comercial ou sitio".
+
+   A regra do prompt "sugira ajustar (outra cidade, outro valor)" fez a IA montar a sugestão com
+   essas listas, sem buscar antes. É o primeiro caso de **sugestão sem lastro no catálogo**: ela não
+   inventou imóvel, mas sugeriu cidade e tipo que podem não ter nada. Nada foi alterado ainda; fica
+   para a revisão do prompt v5.
+5. **Ajustes de prompt (msgs 1, 4 e 8):** rascunho em `prompts/sistema-v5-rascunho.md`, com antes e
+   depois. **Não aplicado.** O prompt em uso continua o v4.
+6. **"2 vagas cobertas" (msg 3):** o mesmo caso da v3. Fica para a fase 6 (campo `vagas_cobertas`),
+   já anotado no `ROADMAP.md`.
 
 ### IA de ponta a ponta (fumaça) ⚠️ gasta requisições
 

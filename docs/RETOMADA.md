@@ -1,8 +1,9 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 30/11/2026. Fase 5 **construída e testada sem IA**. Falta o roteiro de chat do
-> usuário (abaixo) para fechá-la.
+> Última atualização: 01/12/2026. Fase 5: **roteiro de chat feito pelo usuário (13/13)**, com 1 bug e
+> 2 garantias corrigidos no código em 01/12. Prompt v5 em **rascunho** (`prompts/sistema-v5-rascunho.md`,
+> não aplicado). A fase **continua aberta** até o usuário revisar o v5 e decidir o fechamento.
 
 ## Onde estamos (fase 5)
 
@@ -17,9 +18,18 @@
   - as 5 sub-workflows de ferramenta: `TFtoolBuscarImoveis`, `TFtoolVerImovel`, `TFtoolAtualizarLead`,
     `TFtoolPedirHumano` e `TFnotificarAdmin`;
   - o fluxo principal continua **despublicado**.
+- **Feito em 01/12** (detalhes em `docs/COMO-FUNCIONA.md`, "Resultado do roteiro de chat da fase 5"):
+  1. resultado do roteiro anotado;
+  2. bug do texto perdido corrigido: "Resposta da IA" junta os textos dos passos;
+  3. link do site na busca vazia;
+  4. aviso de fora do horário no `pedir_humano`;
+  5. origem de "Capanema, Castanhal / casa de praia, lote" explicada (sem mudança ainda);
+  6. rascunho do v5.
 - **Falta:**
-  1. o usuário rodar o roteiro de chat abaixo (gasta cerca de 20 a 30 requisições);
-  2. anotar o resultado em `docs/COMO-FUNCIONA.md`;
+  1. o usuário revisar `prompts/sistema-v5-rascunho.md` e decidir o que entra (e o caso da
+     sugestão de cidades/tipos sem lastro);
+  2. aplicar o v5 aprovado (novo `sistema-v5.md` + `PROMPT_VERSAO`) e, se o usuário quiser, um
+     reteste curto no chat;
   3. fechar a fase no `ROADMAP.md` (62%);
   4. atualizar este arquivo para a fase 6.
 

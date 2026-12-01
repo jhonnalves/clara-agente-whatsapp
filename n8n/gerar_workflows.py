@@ -266,6 +266,11 @@ const encontrados = catalogo.imoveis
   .filter(i => !querFinanciamento || i.aceita_financiamento === true)
   .sort((a, b) => (b.destaque === true) - (a.destaque === true) || a.preco - b.preco);
 
+// Busca vazia: o link do site vem PRONTO na mensagem (garantia de código), para a IA só repassar.
+const site = String($env.SITE_URL || '').replace(/\/$/, '');
+const semResultado = 'Nenhum imóvel disponível com esse perfil no momento.' +
+  (site ? ` Inclua na resposta este link, onde o cliente vê o catálogo completo: ${site}` : '');
+
 // Resposta enxuta: só o que o agente precisa (economiza tokens e reduz invenção).
 const resumo = i => ({
   codigo: i.codigo, titulo: i.titulo, finalidade: i.finalidade, tipo: i.tipo,
@@ -281,7 +286,8 @@ return {
       quartos_min: quartosMin, financiamento: querMcmv ? 'mcmv' : querFinanciamento ? 'financiamento' : null },
     total_encontrado: encontrados.length,
     resultados: encontrados.slice(0, 5).map(resumo),
-    mensagem: encontrados.length === 0 ? 'Nenhum imóvel disponível com esse perfil no momento.' : null,
+    mensagem: encontrados.length === 0 ? semResultado : null,
+    link_site: encontrados.length === 0 && site ? site : null,
   },
 };
 """
@@ -458,17 +464,67 @@ return { json: {
 } };
 """
 
-JS_RESPOSTA_IA = r"""// Resposta normal da IA + lista das ferramentas que ela chamou (para o log).
+JS_RESPOSTA_IA = r"""// Resposta da IA + lista das ferramentas que ela chamou (para o log).
+//
+// 1) TEXTO DOS PASSOS: alguns modelos escrevem a resposta NO MESMO passo em que chamam uma
+//    ferramenta (texto + chamada juntos) e, depois da ferramenta, só um complemento curto.
+//    O "output" do agente traz só esse último texto; o resto fica em intermediateSteps
+//    (action.messageLog[].content). Aqui juntamos, NA ORDEM, todos os textos não vazios
+//    dos passos + o output final, sem repetir: texto igual ou já contido em outro entra uma
+//    vez só (duas ferramentas chamadas no mesmo passo carregam o MESMO texto).
+// 2) HORÁRIO: se pedir_humano avisou que estamos fora do horário e a resposta não diz
+//    quando a equipe volta (dia + hora), a frase pronta da ferramenta vai no fim.
 // O reserva só roda quando o principal falha. Então, se ele rodou nesta execução,
 // pelo menos parte da resposta veio dele: o log diz isso, para a comparação de
 // modelos ser honesta.
 const passos = $json.intermediateSteps || [];
-const texto = String($json.output ?? '').trim();
+const final = String($json.output ?? '').trim();
+const marcas = [];
+
+// content pode ser texto ou lista de partes ({type:'text', text}); outras partes (ex.: raciocínio) não entram.
+const textoDe = c => typeof c === 'string' ? c
+  : Array.isArray(c) ? c.map(p => typeof p === 'string' ? p : (p && p.type === 'text' ? String(p.text ?? '') : '')).join('')
+  : '';
+const sem = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
+const partes = [];
+function junta(t) {
+  t = String(t ?? '').trim();
+  if (!t) return;
+  const n = sem(t);
+  if (partes.some(p => sem(p).includes(n))) return;                     // já dito
+  for (let i = partes.length - 1; i >= 0; i--) if (n.includes(sem(partes[i]))) partes.splice(i, 1);  // o novo repete um antigo inteiro
+  partes.push(t);
+}
+for (const p of passos) for (const m of (p.action?.messageLog || [])) junta(textoDe(m?.content ?? m?.kwargs?.content));
+junta(final);
+if (partes.some(p => p !== final)) marcas.push('texto_dos_passos');
+let texto = partes.join('\n\n');
+
+// Garantia do horário (dado calculado pela ferramenta pedir_humano, não pela IA).
+const semAcento = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const lerObs = o => { try { const v = typeof o === 'string' ? JSON.parse(o) : o; return Array.isArray(v) ? v[0] : v; } catch (e) { return null; } };
+let aviso = null;
+for (const p of passos) {
+  if (p.action?.tool !== 'pedir_humano') continue;
+  const r = lerObs(p.observation);
+  if (r && r.ok === true && r.aviso_horario) aviso = r;
+}
+if (aviso && texto) {
+  const plano = semAcento(texto);
+  const hh = (String(aviso.abre_as ?? '').match(/^\d+/) || [])[0];
+  const disseHora = !!hh && new RegExp('(^|[^0-9])0?' + hh + ' ?(h|:)').test(plano);
+  const dia = semAcento(aviso.quando).replace(/^(no|na) /, '').split('-')[0];   // "na segunda-feira" -> "segunda"
+  if (!(disseHora && dia && plano.includes(dia))) {
+    texto += '\n\n' + aviso.aviso_horario;
+    marcas.push('horario_pelo_codigo');
+  }
+}
+
 let usouReserva = false;
 try { usouReserva = $('Modelo reserva (OpenRouter)').isExecuted; } catch (e) { /* sem dado: assume principal */ }
 return { json: {
   output: texto || 'Desculpe, não consegui responder agora. Pode repetir?',
-  tools: passos.map(p => p.action?.tool).filter(Boolean),
+  tools: passos.map(p => p.action?.tool).filter(Boolean).concat(marcas),
   modelo: usouReserva ? `reserva: ${$env.LLM_MODEL_RESERVA} (principal falhou)` : $env.LLM_MODEL,
   erro: texto ? null : 'resposta vazia do modelo',
 } };
@@ -717,6 +773,7 @@ const horario = String($env.HORARIO_ATENDIMENTO || '').trim();
 let t = 'Claro! Um corretor da equipe vai continuar o seu atendimento por aqui.';
 if (cod) t += ` Já passei pra ele o seu interesse no imóvel *${cod}*.`;
 if (horario) t += ` Nosso horário de atendimento é ${horario}.`;
+if (r.aviso_horario) t += ` ${r.aviso_horario}`;   // fora do horário: calculado pela ferramenta
 return { json: { output: t, tools: ['pedir_humano_direto'], modelo: '', erro: null } };
 """
 
@@ -863,12 +920,67 @@ RETURNING l.telefone, l.humano_ate, l.imoveis_interesse;"""
 JS_AVISO_HUMANO = r"""return [{ json: { telefone: $json.telefone, tipo: 'pedido_humano', resumo: $('Validar').first().json.resumo } }];
 """
 
-JS_DEVOLVER_HUMANO = r"""// Resposta para a IA (ou para o caminho direto): ok + o imóvel de interesse, se houver.
+JS_DEVOLVER_HUMANO = r"""// Resposta para a IA (ou para o caminho direto): ok + o imóvel de interesse, se houver,
+// + se AGORA está fora do horário de atendimento e quando a equipe volta.
+//
+// HORÁRIO: lê HORARIO_ATENDIMENTO (texto livre do .env). Formato entendido: trechos
+// separados por vírgula, cada um com dias e UMA faixa de horas, ex.:
+//   "seg. a sex. 8h–18h, sáb. 8h–12h"   ("8h30" e "8:30" também valem).
+// Se o texto não seguir esse formato, NADA é afirmado (melhor calar do que dizer errado).
+// A hora é a de Belém (UTC-3 o ano todo, sem horário de verão).
+const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+const NOME_DIA = ['no domingo', 'na segunda-feira', 'na terça-feira', 'na quarta-feira', 'na quinta-feira',
+  'na sexta-feira', 'no sábado'];
+function lerHorario(txt) {
+  const t = String(txt || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!t.trim()) return null;
+  const faixas = [];
+  for (const trecho of t.split(/[,;]/)) {
+    if (!trecho.trim()) continue;
+    const i = trecho.search(/\d/);
+    if (i < 0) return null;
+    const parteDias = trecho.slice(0, i);
+    const dias = [...parteDias.matchAll(/(dom|seg|ter|qua|qui|sex|sab)/g)].map(m => DIAS.indexOf(m[1]));
+    const horas = [...trecho.slice(i).matchAll(/(\d{1,2}) ?(?:h|:) ?(\d{2})?/g)].map(m => Number(m[1]) * 60 + Number(m[2] || 0));
+    if (!dias.length || horas.length !== 2 || horas[0] >= horas[1] || horas[1] > 24 * 60) return null;
+    let lista = dias;
+    if (dias.length === 2 && /( a | ate |[-–])/.test(parteDias)) {        // "seg. a sex." = intervalo
+      lista = [];
+      for (let d = dias[0]; ; d = (d + 1) % 7) { lista.push(d); if (d === dias[1]) break; }
+    }
+    for (const dia of lista) faixas.push({ dia, ini: horas[0], fim: horas[1] });
+  }
+  return faixas.length ? faixas : null;
+}
+function situacao(faixas, ms) {
+  const local = new Date(ms - 3 * 3600 * 1000);
+  const dia = local.getUTCDay(), agora = local.getUTCHours() * 60 + local.getUTCMinutes();
+  if (faixas.some(f => f.dia === dia && agora >= f.ini && agora < f.fim)) return { fora: false };
+  for (let k = 0; k <= 7; k++) {
+    const d = (dia + k) % 7;
+    const ini = faixas.filter(f => f.dia === d && (k > 0 || f.ini > agora)).map(f => f.ini).sort((a, b) => a - b)[0];
+    if (ini === undefined) continue;
+    const quando = k === 0 ? 'hoje' : k === 1 ? 'amanhã' : NOME_DIA[d];
+    const h = Math.floor(ini / 60), m = ini % 60;
+    const abre = `${h}h${m ? String(m).padStart(2, '0') : ''}`;
+    return { fora: true, quando, abre,
+      frase: `Como agora estamos fora do horário de atendimento, a equipe te responde ${quando} a partir ${h === 1 ? 'da' : 'das'} ${abre}.` };
+  }
+  return null;
+}
+const agoraMs = (typeof $now !== 'undefined' && $now && $now.toMillis) ? $now.toMillis() : Date.now();
+let h = null;
+try { const f = lerHorario($env.HORARIO_ATENDIMENTO); h = f ? situacao(f, agoraMs) : null; } catch (e) { h = null; }
+const fora = h !== null && h.fora === true;
+
 const t = $('Ligar trava').first().json;
 return [{ json: {
   ok: true,
-  mensagem: 'Corretor avisado. Escreva agora UMA mensagem final de despedida, sem novas perguntas.',
+  mensagem: 'Corretor avisado. Escreva agora UMA mensagem final de despedida, sem novas perguntas.' +
+    (fora ? ` Agora estamos FORA do horário de atendimento: inclua na despedida esta frase (pode ajustar as palavras, não a informação): "${h.frase}"` : ''),
   imoveis_interesse: t.imoveis_interesse ?? [],
+  fora_do_horario: fora,
+  ...(fora ? { aviso_horario: h.frase, quando: h.quando, abre_as: h.abre } : {}),
 } }];
 """
 

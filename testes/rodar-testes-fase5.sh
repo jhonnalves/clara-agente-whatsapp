@@ -61,10 +61,21 @@ for f in tool-buscar-imoveis-fake tool-ver-imovel-fake testes-buscar-imoveis-fak
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error' | sed 's/^/  $f: /'"
 done
+# Publica na ORDEM das dependências (notificar admin antes de atualizar_lead/pedir_humano, e
+# estas antes do fluxo principal). Em 01/12/2026 a publicação do "notificar admin" falhou uma vez
+# logo após o servidor subir e derrubou as seguintes em cascata. Por isso: até 3 tentativas cada,
+# e o teste PARA se alguma não publicar (em vez de rodar 15 minutos de cenários fadados a falhar).
 for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal; do
-  docker exec $T sh -c "n8n publish:workflow --id=$id 2>&1 | grep -iE 'error|cannot|failed' "
+  for tent in 1 2 3; do
+    R=$(docker exec $T sh -c "n8n publish:workflow --id=$id 2>&1 | grep -iE 'error|cannot|failed'")
+    [ -z "$R" ] && break
+    echo "  publicar $id (tentativa $tent): $R"; sleep 10
+  done
+  if [ -n "$R" ]; then echo "ABORTANDO: $id não publicou no descartável"; docker rm -f $T >/dev/null; exit 1; fi
 done
 echo "publicado SÓ no descartável; aguardando o servidor aplicar (fila a cada 15 s)..."; sleep 25
+ATIVOS=$(docker exec $T sh -c 'n8n list:workflow --active=true 2>/dev/null' | grep -c '^TF')
+echo "workflows ativos no descartável: $ATIVOS (esperado 6)"
 
 echo; echo "######## T1–T10 (buscar_imoveis)"
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesBuscaImoveis --rawOutput 2>/dev/null > /tmp/f5t.out

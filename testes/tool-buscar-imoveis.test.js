@@ -39,6 +39,23 @@ try {
   console.log('FALHOU: catálogo versao 2 deveria lançar erro'); falhas++;
 } catch (e) { console.log('PASSOU: catálogo com formato inesperado lança erro →', e.message); }
 
+// Garantia: busca vazia devolve o link do site pronto na "mensagem" (para a IA repassar).
+const buscar = (params, env = $env) => rodar(code(tool, 'Filtrar imóveis'), { $env: env, $json: catalogo, $: () => ({ item: { json: params } }) }).json;
+const casosLink = [
+  ['L1', 'busca vazia: mensagem e link_site trazem o SITE_URL',
+    () => buscar({ finalidade: 'temporada' }), r => r.total_encontrado === 0 && r.mensagem.includes('https://imobiliaria.selucia.workers.dev') && r.link_site === 'https://imobiliaria.selucia.workers.dev'],
+  ['L2', 'SITE_URL com barra no fim: link sem a barra',
+    () => buscar({ finalidade: 'temporada' }, { SITE_URL: 'https://x.dev/' }), r => r.mensagem.endsWith('https://x.dev') && r.link_site === 'https://x.dev'],
+  ['L3', 'SITE_URL vazio: sem link inventado',
+    () => buscar({ finalidade: 'temporada' }, { SITE_URL: '' }), r => r.mensagem === 'Nenhum imóvel disponível com esse perfil no momento.' && r.link_site === null],
+  ['L4', 'com resultado: sem mensagem nem link_site', () => buscar({ finalidade: 'compra' }), r => r.mensagem === null && r.link_site === null],
+];
+console.table(casosLink.map(([caso, descricao, f, ok]) => {
+  const passou = ok(f());
+  if (!passou) falhas++;
+  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
+}));
+
 // ---- ver_imovel (detalhes por código) ----
 const ver = wf('tool-ver-imovel-fake.json');
 const casosVer = [

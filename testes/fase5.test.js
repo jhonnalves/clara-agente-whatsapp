@@ -163,6 +163,80 @@ checa('humano direto', 'H3', 'se pedir_humano falhar: NÃO diz que chamou o corr
 const silencio = rodar(code(main, 'Silêncio: humano ativo'), {}).json;
 checa('humano direto', 'H4', 'silêncio: resposta vazia (nada a enviar)', silencio.output === '' && silencio.tools[0] === 'silencio_humano');
 
+checa('humano direto', 'H5', 'fora do horário: acrescenta a frase calculada pela ferramenta',
+  respDireta({ ok: true, imoveis_interesse: [], aviso_horario: 'Como agora estamos fora do horário de atendimento, a equipe te responde amanhã a partir das 8h.' })
+    .output.endsWith('Nosso horário de atendimento é seg. a sex. 8h–18h, sáb. 8h–12h. Como agora estamos fora do horário de atendimento, a equipe te responde amanhã a partir das 8h.'));
+
+// ------------------------------------------------------------ pedir_humano: fora do horário?
+// Hora de Belém (UTC-3). 30/11/2026 = segunda-feira.
+const belem = (d, h, mi = 0) => Date.UTC(2026, 10, d, h + 3, mi);    // novembro; d > 30 vira dezembro
+const devolver = (ms, horario = $env.HORARIO_ATENDIMENTO) => rodar(code(pedir, 'Devolver'), {
+  $env: { HORARIO_ATENDIMENTO: horario }, $now: { toMillis: () => ms },
+  $: $de({ 'Ligar trava': { imoveis_interesse: ['FAKE-0001'] } }) })[0].json;
+const HOR = [
+  ['HR1', 'segunda 23:52 (caso da msg 12) → amanhã a partir das 8h', belem(30, 23, 52), undefined,
+    r => r.fora_do_horario === true && r.aviso_horario === 'Como agora estamos fora do horário de atendimento, a equipe te responde amanhã a partir das 8h.' &&
+         r.abre_as === '8h' && r.quando === 'amanhã' && r.mensagem.includes(r.aviso_horario) && r.ok === true],
+  ['HR2', 'terça 10:00 → dentro do horário (nada a acrescentar)', belem(31, 10), undefined,
+    r => r.fora_do_horario === false && !('aviso_horario' in r) && !/FORA/.test(r.mensagem)],
+  ['HR3', 'sábado 13:00 → na segunda-feira a partir das 8h', belem(35, 13), undefined,
+    r => r.quando === 'na segunda-feira' && /responde na segunda-feira a partir das 8h\.$/.test(r.aviso_horario)],
+  ['HR4', 'sábado 07:00 → hoje a partir das 8h', belem(35, 7), undefined, r => r.quando === 'hoje' && r.abre_as === '8h'],
+  ['HR5', 'sexta 18:00 em ponto já é fora → amanhã (sábado) 8h', belem(34, 18), undefined, r => r.quando === 'amanhã'],
+  ['HR6', 'domingo 10:00 → amanhã 8h', belem(36, 10), undefined, r => r.quando === 'amanhã' && r.abre_as === '8h'],
+  ['HR7', 'sábado 11:59 → dentro', belem(35, 11, 59), undefined, r => r.fora_do_horario === false],
+  ['HR8', 'HORARIO vazio → não afirma nada', belem(30, 23), '', r => r.fora_do_horario === false && !r.aviso_horario],
+  ['HR9', 'HORARIO fora do formato ("horário comercial") → não afirma nada', belem(30, 23), 'horário comercial',
+    r => r.fora_do_horario === false && !r.aviso_horario],
+  ['HR10', '"seg. a sex. 8h30–18h", segunda 23:00 → a partir das 8h30', belem(30, 23), 'seg. a sex. 8h30–18h',
+    r => r.abre_as === '8h30' && r.aviso_horario.endsWith('amanhã a partir das 8h30.')],
+  ['HR11', 'imóvel de interesse continua no retorno', belem(30, 23), undefined, r => r.imoveis_interesse[0] === 'FAKE-0001'],
+];
+for (const [caso, descricao, ms, horario, ok] of HOR) {
+  const r = devolver(ms, horario);
+  checa('horário', caso, descricao, ok(r), JSON.stringify(r));
+}
+
+// ------------------------------------------------------------ Resposta da IA: textos dos passos + horário
+// Estrutura igual à gravada pelo n8n (execução 1120, msg 9, 1ª tentativa): o texto completo foi escrito
+// no MESMO passo da chamada a atualizar_lead; o output final trouxe só o complemento.
+const msgLog = content => [{ lc_serializable: true, content, tool_calls: [{}], type: 'ai' }];
+const passo = (tool, content, observation = '[{"ok":true}]') => ({ action: { tool, toolInput: {}, log: '', messageLog: msgLog(content), toolCallId: 'x', type: 'tool_call' }, observation });
+const respIA = (output, intermediateSteps) => rodar(code(main, 'Resposta da IA'), {
+  $env: { LLM_MODEL: 'm' }, $json: { output, intermediateSteps }, $: () => ({ isExecuted: false }) }).json;
+const COMPLETO = 'No momento não temos apartamentos disponíveis para alugar em Salinópolis.\n\nTambém dá para ver tudo no site: https://exemplo\n\nQuer que eu deixe seu perfil anotado?';
+const CURTO = 'Se quiser ajustar a busca (outra cidade, outro tipo de imóvel ou faixa de valor), é só me dizer. 😊';
+let ri = respIA(CURTO, [passo('buscar_imoveis', []), passo('atualizar_lead', COMPLETO + '\n')]);
+checa('resposta IA', 'RI1', 'caso da msg 9: junta o texto do passo + o output final, na ordem',
+  ri.output === COMPLETO + '\n\n' + CURTO && ri.tools.join(',') === 'buscar_imoveis,atualizar_lead,texto_dos_passos', JSON.stringify(ri));
+ri = respIA(CURTO, [passo('buscar_imoveis', COMPLETO), passo('atualizar_lead', COMPLETO)]);
+checa('resposta IA', 'RI2', 'duas ferramentas no mesmo passo (mesmo texto): entra uma vez só', ri.output === COMPLETO + '\n\n' + CURTO, ri.output);
+ri = respIA(COMPLETO, [passo('atualizar_lead', COMPLETO)]);
+checa('resposta IA', 'RI3', 'output final igual ao texto do passo: não duplica e não marca', ri.output === COMPLETO && !ri.tools.includes('texto_dos_passos'), ri.output);
+ri = respIA(COMPLETO + '\n\nMais uma coisa.', [passo('atualizar_lead', COMPLETO)]);
+checa('resposta IA', 'RI4', 'output final que contém o texto do passo: fica só o final', ri.output === COMPLETO + '\n\nMais uma coisa.', ri.output);
+ri = respIA('Final.', [passo('ver_imovel', [{ type: 'thinking', thinking: 'pensando...' }, { type: 'text', text: 'Olha só:' }])]);
+checa('resposta IA', 'RI5', 'content em partes: só as partes de texto entram', ri.output === 'Olha só:\n\nFinal.', ri.output);
+ri = respIA('Resposta normal.', [passo('buscar_imoveis', [])]);
+checa('resposta IA', 'RI6', 'caso comum (passo sem texto): nada muda', ri.output === 'Resposta normal.' && ri.tools.join(',') === 'buscar_imoveis');
+ri = respIA('', []);
+checa('resposta IA', 'RI7', 'sem texto nenhum: mensagem de desculpa + erro no log', /não consegui responder/.test(ri.output) && ri.erro === 'resposta vazia do modelo');
+const OBS_FORA = JSON.stringify([{ ok: true, fora_do_horario: true, quando: 'amanhã', abre_as: '8h',
+  aviso_horario: 'Como agora estamos fora do horário de atendimento, a equipe te responde amanhã a partir das 8h.', imoveis_interesse: [] }]);
+const DESPEDIDA = 'Peço desculpas se não fui clara. Um corretor da nossa equipe vai continuar o atendimento por aqui com você.';
+ri = respIA(DESPEDIDA, [passo('pedir_humano', [], OBS_FORA)]);
+checa('resposta IA', 'RI8', 'caso da msg 12 (23:52): IA não disse quando → código acrescenta a frase',
+  ri.output === DESPEDIDA + '\n\nComo agora estamos fora do horário de atendimento, a equipe te responde amanhã a partir das 8h.' &&
+  ri.tools.includes('horario_pelo_codigo'), JSON.stringify(ri));
+ri = respIA('Um corretor vai continuar por aqui. A equipe te responde amanhã a partir das 8h.', [passo('pedir_humano', [], OBS_FORA)]);
+checa('resposta IA', 'RI9', 'IA já disse dia + hora: não repete', !ri.tools.includes('horario_pelo_codigo') && (ri.output.match(/8h/g) || []).length === 1, ri.output);
+ri = respIA('Um corretor vai continuar. Nosso horário é seg. a sex. 8h–18h.', [passo('pedir_humano', [], OBS_FORA)]);
+checa('resposta IA', 'RI10', 'citou só o horário geral (sem "amanhã"): acrescenta', ri.tools.includes('horario_pelo_codigo'), ri.output);
+ri = respIA(DESPEDIDA, [passo('pedir_humano', [], '[{"ok":true,"fora_do_horario":false,"imoveis_interesse":[]}]')]);
+checa('resposta IA', 'RI11', 'dentro do horário: nada acrescentado', ri.output === DESPEDIDA);
+ri = respIA(DESPEDIDA, [passo('pedir_humano', [], '{"erro":"motivo inválido"}')]);
+checa('resposta IA', 'RI12', 'pedir_humano com erro: nada acrescentado', ri.output === DESPEDIDA);
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);
