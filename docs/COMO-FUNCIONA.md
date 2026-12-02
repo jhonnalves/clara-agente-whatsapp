@@ -185,8 +185,8 @@ O cérebro. Recebe o texto, decide se precisa de uma ferramenta, chama, lê o re
 
 | Sub-nó | Configuração | Por quê |
 |---|---|---|
-| **Modelo principal** | OpenRouter, modelo de `LLM_MODEL` (Nemotron 3 Ultra, da Nvidia, grátis) | Trocar de modelo = mudar o `.env`, sem mexer no fluxo. |
-| **Modelo reserva** | OpenRouter, modelo de `LLM_MODEL_RESERVA` (Gemma 4 31B, do Google, grátis) | Se o principal falhar (limite, fora do ar), o reserva responde. A pessoa não fica sem resposta. |
+| **Modelo principal** | OpenRouter, modelo de `LLM_MODEL` (desde 02/12: Nemotron 3.5 Lightning, da Nvidia, grátis), raciocínio `low`, timeout 90 s, sem nova tentativa | Trocar de modelo = mudar o `.env`, sem mexer no fluxo. Antes era o Nemotron 3 Ultra: ver "Diagnóstico de lentidão (02/12)". |
+| **Modelo reserva** | OpenRouter, modelo de `LLM_MODEL_RESERVA` (Gemma 4 31B, do Google, grátis), timeout 90 s, **sem** opção de raciocínio | Se o principal falhar (limite, fora do ar, demora), o reserva responde. A pessoa não fica sem resposta. |
 
 **Por que essa dupla (troca de 28/11/2026):**
 - O Gemma recusou **todas** as tentativas com "Rate limit reached", e o Nemotron respondeu todas. Por
@@ -912,6 +912,49 @@ O teste `prompt.test.js` lê a versão do próprio gerador (`PROMPT_VERSAO`) e c
   avisado".
 - O teste integrado P3 confere: segundo pedido no mesmo lead = 2 avisos, com chaves diferentes, e o
   2º traz o resumo novo.
+
+---
+
+## Diagnóstico de lentidão (02/12)
+
+**Sintoma.** No chat, "Connection error" nos dois modelos.
+- O painel do OpenRouter mostrou que o Nemotron 3 Ultra (principal) começava a responder em menos
+  de 1 s, mas a geração passava de 60 s e o n8n cortava (499).
+- O Gemma (reserva) recebia 429, o limite do Google AI Studio grátis.
+- A rede do container estava boa: DNS, HTTPS e a chave funcionando de dentro do `agente_n8n`.
+
+**Medição.** 4 chamadas diretas à API, todas com o prompt v5 e as 4 ferramentas montados do fluxo
+gerado, a mensagem "Oi! Quero comprar uma casa em Bragança." e sem limite de tempo:
+
+| # | Modelo | Raciocínio | Tempo total | Tokens de raciocínio | Ferramentas |
+|---|---|---|---|---|---|
+| 1 | Nemotron 3 Ultra | padrão | 136 s | 146 | `buscar_imoveis` + `atualizar_lead`, certos |
+| 2 | Nemotron 3 Ultra | desligado | 84,5 s | 0 | `buscar_imoveis` certo, mas não salvou o perfil |
+| 3 | Baidu ERNIE 5.5 Flash | padrão | 3,4 s | — | não chegou a responder: 429 do provedor |
+| 4 | Nemotron 3.5 Lightning | padrão | 29 s | 2.789 | `buscar_imoveis` + `atualizar_lead`, certos |
+
+**Conclusão: o problema é a fila do provedor, não o raciocínio.**
+- O Ultra pensou pouco (146 tokens) e levou 136 s.
+- Sem pensar nada, ainda levou 84 s para escrever 54 tokens.
+- Como uma mensagem do cliente precisa de 2 ou 3 chamadas ao modelo, com o Ultra seriam minutos
+  por mensagem. Aumentar o timeout não resolveria.
+
+**Troca feita:**
+- **Principal:** `LLM_MODEL = nvidia/nemotron-3.5-lightning:free`, com **Reasoning Effort `low`**.
+  O nó envia `reasoning: {effort: "low"}`, o que corta a maior parte dos cerca de 2.800 tokens de
+  raciocínio. A opção vai só no principal, pelo parâmetro `raciocinio` de `modelo()` no gerador.
+- **Reserva:** continua o Gemma, **sem** a opção, porque nem todo modelo aceita.
+- **Timeout de 90 s nos dois nós**, e `maxRetries` continua 0.
+  - 90 s dá folga ao Lightning em dias de fila.
+  - Mais que isso, o cliente espera demais e o reserva demora a assumir.
+- **Teste offline:** `node testes/modelos.test.js` confere essas opções nos dois nós e que o reserva
+  continua ligado.
+
+**Risco conhecido:** não existe reserva grátis confiável fora do Google e da Nvidia.
+- O ERNIE deu 429 e é "preview".
+- Os outros grátis com ferramentas são pequenos demais ou desconhecidos.
+- O Ultra como reserva estouraria os mesmos 90 s.
+- Isso entra na decisão do modelo pago da fase 7 (anotado no `ROADMAP.md`).
 
 ---
 

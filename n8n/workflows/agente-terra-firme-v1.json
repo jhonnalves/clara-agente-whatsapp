@@ -811,7 +811,8 @@
         "options": {
           "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
           "maxRetries": 0,
-          "timeout": 60000
+          "timeout": 90000,
+          "reasoningEffort": "low"
         }
       },
       "credentials": {
@@ -835,7 +836,7 @@
         "options": {
           "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
           "maxRetries": 0,
-          "timeout": 60000
+          "timeout": 90000
         }
       },
       "credentials": {

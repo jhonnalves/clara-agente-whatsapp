@@ -13,10 +13,21 @@
 | 5 | Qualificação e humano | 🔄 roteiro de chat feito (13/13); correções e prompt v5 aplicados em 01/12; falta o seu reteste curto | Ferramentas `atualizar_lead` e `pedir_humano` (publicadas), avisos registrados na tabela `avisos` (envio real na fase 7), trava `humano_ativo` com expiração de 24h, comandos `#bot on/off` e `#status`, pedido explícito de atendente sem IA e prompt v5 (`prompts/sistema-v5.md`). Fecha depois do reteste curto do v5 (`docs/RETOMADA.md`). |
 | 6 | Imóveis reais | ⬜ falta | Rota `/api/imoveis.json` no site (tarefa sua, no repo do site) e troca do catálogo fake pelo HTTP Request. Incluir um campo claro de **vagas cobertas** (ex.: `vagas_cobertas`), porque "vagas: 2" + "Garagem coberta" levou a IA a dizer "2 vagas cobertas" (aconteceu de novo no roteiro da fase 5, msg 3, em 30/11). |
 | ⚠️ | Antes da fase 7: rotação de segredos | ⬜ falta | Com backup antes: trocar `N8N_ENCRYPTION_KEY` (recriptografando as credenciais), `AGENTE_DB_PASSWORD` e `EVOLUTION_API_KEY` (hoje fraca). |
-| 7 | Ligar no WhatsApp | ⬜ falta | Reconectar o QR Code, apontar o webhook da `principal` para a 5678 (com seu OK), corrigir a URL da credencial da Evolution (`host.docker.internal:8081`) e testar com o seu número. |
+| 7 | Ligar no WhatsApp | ⬜ falta | Reconectar o QR Code, apontar o webhook da `principal` para a 5678 (com seu OK), corrigir a URL da credencial da Evolution (`host.docker.internal:8081`) e testar com o seu número. **Decidir o modelo pago** (ver risco abaixo). |
 | 8 | Portfólio | ⬜ falta | Vídeo de demonstração, README do projeto e publicação na Workana. |
 
 Legenda: ✅ feito · 🔄 em andamento · ⬜ falta
+
+## Riscos conhecidos
+
+- **Não existe modelo reserva grátis confiável fora do Google e da Nvidia** (diagnóstico de 02/12,
+  `docs/COMO-FUNCIONA.md`).
+  - Hoje: principal = Nemotron 3.5 Lightning (Nvidia), reserva = Gemma (Google AI Studio). O Gemma
+    vive batendo no 429 do provedor grátis.
+  - Os outros modelos grátis com ferramentas não servem: o ERNIE deu 429 e é "preview", e os demais
+    são pequenos demais ou desconhecidos.
+  - Se a Nvidia ficar lenta e o Google no limite ao mesmo tempo, o cliente fica sem resposta.
+  - Isso entra na **decisão do modelo pago da fase 7**.
 
 Este arquivo é atualizado e commitado ao fim de cada fase. O percentual conta só fases inteiras
 (fases feitas ÷ 8).

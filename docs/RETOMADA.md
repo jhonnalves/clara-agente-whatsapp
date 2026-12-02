@@ -20,6 +20,16 @@
   - as 5 sub-workflows de ferramenta: `TFtoolBuscarImoveis`, `TFtoolVerImovel`, `TFtoolAtualizarLead`,
     `TFtoolPedirHumano` e `TFnotificarAdmin`;
   - o fluxo principal continua **despublicado**.
+- **Feito em 02/12 (diagnóstico de lentidão):**
+  - o principal virou o Nemotron 3.5 Lightning, com raciocínio `low`;
+  - o reserva continua o Gemma;
+  - timeout de 90 s nos dois nós;
+  - teste `testes/modelos.test.js`;
+  - o `agente_n8n` foi recriado para o `.env` valer.
+  - Atenção: `docker restart` não relê o `.env`. É preciso recriar só ele:
+    `docker compose --env-file .env -f docker/docker-compose.yml -p agente-imobiliaria up -d --no-deps n8n`
+    (no WSL, na raiz).
+  - Detalhes em `docs/COMO-FUNCIONA.md`, "Diagnóstico de lentidão (02/12)".
 - **Feito em 01/12:**
   1. "Resposta da IA" junta os textos dos passos (bug do texto perdido);
   2. busca vazia com link do site e `alternativas`: só o que existe no catálogo;

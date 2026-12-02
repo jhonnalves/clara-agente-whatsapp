@@ -425,14 +425,21 @@ def merge_conn(*parts):
             out.setdefault(k, {}).update(v)
     return out
 
-def modelo(name, env_var, pos):
-    """O modelo vem de variável de ambiente: trocar de modelo = mudar o .env."""
+def modelo(name, env_var, pos, raciocinio=None):
+    """O modelo vem de variável de ambiente: trocar de modelo = mudar o .env.
+    raciocinio: "low", "minimal"... (opção Reasoning Effort do nó, enviada como reasoning.effort).
+    Só para o modelo que comprovadamente aceita; None = o nó nem recebe a opção."""
+    opcoes = {
+        "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
+        "maxRetries": 0,      # sem nova tentativa automática: cada uma gastaria 1 requisição
+        # 90 s: o Lightning respondeu em 29 s pensando à vontade (diagnóstico de 02/12); com "low" deve
+        # ficar bem abaixo. Mais que isso, o cliente espera demais e o reserva demora a assumir.
+        "timeout": 90000}
+    if raciocinio:
+        opcoes["reasoningEffort"] = raciocinio
     return node(name, "@n8n/n8n-nodes-langchain.lmChatOpenRouter", 1, pos, {
         "model": "={{ $env.%s }}" % env_var,
-        "options": {
-            "temperature": "={{ Number($env.LLM_TEMPERATURE) || 0.3 }}",
-            "maxRetries": 0,      # sem nova tentativa automática: cada uma gastaria 1 requisição
-            "timeout": 60000}},
+        "options": opcoes},
         credentials=CRED_OR)
 
 def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
@@ -1255,7 +1262,7 @@ main_nodes = [
             "returnIntermediateSteps": True,  # para registrar quais ferramentas foram usadas
             "enableStreaming": False}},
         onError="continueErrorOutput"),
-    modelo("Modelo principal (OpenRouter)", "LLM_MODEL", [3200, 640]),
+    modelo("Modelo principal (OpenRouter)", "LLM_MODEL", [3200, 640], raciocinio="low"),
     modelo("Modelo reserva (OpenRouter)", "LLM_MODEL_RESERVA", [3340, 640]),
     node("Memória por telefone", "@n8n/n8n-nodes-langchain.memoryPostgresChat", 1.4, [3480, 640], {
         "sessionIdType": "customKey",
