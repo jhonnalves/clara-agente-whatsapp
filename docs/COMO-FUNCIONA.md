@@ -958,6 +958,48 @@ gerado, a mensagem "Oi! Quero comprar uma casa em Bragança." e sem limite de te
 
 ---
 
+## Reteste do v5 (02/12)
+
+**Contexto.** Rodado em 02/12, das 00:46 às 01:30, **fora do horário**, no "Open chat" do fluxo
+principal.
+- Modelo: Nemotron 3.5 Lightning com raciocínio `low`. O reserva não foi usado e não houve erro.
+- Sessão A = `teste-b4edc…`; sessão B = `teste-2deaa…`.
+- Tempos tirados de `interacoes.duracao_ms`.
+
+| # | Sessão | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|---|
+| 1 | A | Oi! Quero comprar uma casa em Bragança. | `atualizar_lead` | 7,2 s | ✅ sem repetir "3 quartos" (1ª tentativa 11,9 s; a sessão do chat expirou e a msg foi refeita) |
+| 2 | A | Até uns 200 mil, MCMV, 2 meses | `atualizar_lead`, `buscar_imoveis` | 5,6 s | ✅ perfil completo (`falta_saber` vazio), FAKE-0001 com link, sem "anotei" e sem "até 3 meses" |
+| 3 | A | Visitar a FAKE-0001 sábado de manhã | `atualizar_lead`, `pedir_humano` | 21,9 s | ✅ `imovel_interesse` salvo + `pedir_humano(visita)`, "a equipe te responde hoje a partir das 8h", sem prometer a visita |
+| 4 | A | #bot on | comando | 1,1 s | ✅ 0 requisições |
+| 5 | A | Voltei! Ela ainda está disponível? | `ver_imovel` | 7,9 s | ✅ disponível, não reofereceu a visita. Obs.: repetiu o cartão do imóvel já mostrado |
+| 6 | A | Prefiro domingo à tarde | `pedir_humano` | 4,8 s | ✅ novo pedido com "domingo à tarde" no resumo |
+| 7 | B | Apartamento pra alugar em Salinópolis? | `buscar_imoveis` | 9,8 s | ⚠️ honesta, com link, só Belém como alternativa, resposta inteira. **Não ofereceu o aviso** |
+| 7b | B | Até uns 1.500 por mês. | `atualizar_lead` | 8,0 s | ⚠️ perguntou o prazo listando as categorias internas ("imediato, até 3 meses, 3 a 6 meses..."). Ainda sem oferecer o aviso |
+
+**Tempos do Lightning com `low`:**
+- 7 respostas da IA entre 4,8 s e 21,9 s, com mediana de cerca de 8 s.
+- A mais lenta (21,9 s) usou 2 ferramentas e a despedida do `pedir_humano`.
+- Todas ficaram bem abaixo do timeout de 90 s. Antes, com o Ultra, era mais de 60 s **por chamada**.
+
+**Conferido no banco (tabela `avisos`):**
+- Sessão A: 1 `lead_qualificado` e 2 `pedido_humano`, um com "sábado de manhã" e outro com "domingo à
+  tarde".
+- Sessão B: nenhum aviso; o lead está `em_qualificacao`, sem alerta.
+- Nenhuma resposta precisou de `texto_dos_passos` nem de `horario_pelo_codigo`: o próprio modelo
+  incluiu o horário.
+
+**Achados para o prompt v6** (só registrados, item "Prompt v6 (acabamento)" no `ROADMAP.md`):
+- a) A busca vazia não oferece o aviso. O `falta_saber` do `atualizar_lead` puxa a conversa para o
+  cadastro e ganha da regra do prompt. Proposta: garantir no código, com a `mensagem` do
+  `buscar_imoveis` pedindo a oferta do aviso, como já faz com o link.
+- b) Não listar as categorias do cadastro nas perguntas ao cliente.
+- c) Não repetir o cartão de um imóvel já mostrado na conversa.
+- d) Preço "R$ 185 000" → "R$ 185.000", formatado no código.
+- e) "Aceita MCMV e está elegível ao programa" é repetição.
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**
