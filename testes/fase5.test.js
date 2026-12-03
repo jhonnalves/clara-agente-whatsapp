@@ -237,6 +237,62 @@ checa('resposta IA', 'RI11', 'dentro do horário: nada acrescentado', ri.output 
 ri = respIA(DESPEDIDA, [passo('pedir_humano', [], '{"erro":"motivo inválido"}')]);
 checa('resposta IA', 'RI12', 'pedir_humano com erro: nada acrescentado', ri.output === DESPEDIDA);
 
+// ------------------------------------------------------------ v6: garantia do aviso na busca vazia
+const FRASE_AVISO = 'Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim.';
+const VAZIA = '[{"total_encontrado":0,"resultados":[],"mensagem":"Nenhum imóvel..."}]';
+const ACHOU = '[{"total_encontrado":1,"resultados":[{"codigo":"FAKE-0001"}],"mensagem":null}]';
+const passoIn = (tool, observation, toolInput = {}) => ({ action: { tool, toolInput, log: '', messageLog: msgLog(''), toolCallId: 'x', type: 'tool_call' }, observation });
+// decidir: objeto devolvido pelo "Decidir caminho"; 'ERRO' = a leitura lança exceção
+const respAviso = (output, intermediateSteps, decidirJson) => rodar(code(main, 'Resposta da IA'), {
+  $env: { LLM_MODEL: 'm' }, $json: { output, intermediateSteps },
+  $: nome => {
+    if (nome === 'Decidir caminho') {
+      if (decidirJson === 'ERRO') throw new Error("Paired item data unavailable");
+      return { item: { json: decidirJson } };
+    }
+    return { isExecuted: false };
+  } }).json;
+const SEM_AVISO = 'No momento não temos casa de praia para temporada. Veja tudo no site: https://exemplo';
+// Lead novo de verdade: o "Decidir caminho" rodado com a linha que o INSERT devolve (quer_alerta DEFAULT false).
+const decNovo = decidir('5591900000098', 'quero casa de praia para temporada', { quer_alerta: false });
+const casosAviso = [
+  ['AV1', '1ª mensagem de cliente novo, busca vazia, IA não ofereceu aviso → acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], decNovo),
+    r => r.output === SEM_AVISO + '\n\n' + FRASE_AVISO && r.tools.includes('aviso_pelo_codigo')],
+  ['AV2', '"Decidir caminho" de lead novo devolve quer_alerta false', () => decNovo, r => r.quer_alerta === false],
+  ['AV3', 'lead sem o campo (undefined) → trata como "não aceitou": acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], { telefone: 'x' }), r => r.tools.includes('aviso_pelo_codigo')],
+  ['AV4', 'quer_alerta null → acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: null }), r => r.tools.includes('aviso_pelo_codigo')],
+  ['AV5', 'leitura do "Decidir caminho" falha → não acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], 'ERRO'), r => r.output === SEM_AVISO && !r.tools.includes('aviso_pelo_codigo')],
+  ['AV6', 'quer_alerta true no lead → não acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: true }), r => r.output === SEM_AVISO],
+  ['AV7', 'aceitou neste turno (atualizar_lead quer_alerta=true ok) → não acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA), passoIn('atualizar_lead', '[{"ok":true,"falta_saber":[]}]', { quer_alerta: true })], { quer_alerta: false }),
+    r => r.output === SEM_AVISO],
+  ['AV8', 'atualizar_lead com quer_alerta=true que deu ERRO → ainda acrescenta',
+    () => respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA), passoIn('atualizar_lead', '[{"erro":"x"}]', { quer_alerta: true })], { quer_alerta: false }),
+    r => r.tools.includes('aviso_pelo_codigo')],
+  ['AV9', 'IA já ofereceu ("AVISE", maiúsculas) → não duplica',
+    () => respAviso(SEM_AVISO + ' Quer que eu te AVISE se surgir?', [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false }),
+    r => !r.tools.includes('aviso_pelo_codigo') && !r.output.includes(FRASE_AVISO)],
+  ['AV10', 'busca achou algo → não acrescenta',
+    () => respAviso('Tenho a FAKE-0001.', [passoIn('buscar_imoveis', ACHOU)], { quer_alerta: false }), r => r.output === 'Tenho a FAKE-0001.'],
+  ['AV11', 'duas buscas no turno, uma vazia e outra com resultado → não acrescenta',
+    () => respAviso('Tenho a FAKE-0001.', [passoIn('buscar_imoveis', VAZIA), passoIn('buscar_imoveis', ACHOU)], { quer_alerta: false }),
+    r => !r.tools.includes('aviso_pelo_codigo')],
+  ['AV12', 'busca com erro (não é vazia) → não acrescenta',
+    () => respAviso('Instável.', [passoIn('buscar_imoveis', '[{"erro":"finalidade inválida"}]')], { quer_alerta: false }), r => r.output === 'Instável.'],
+  ['AV13', 'sem busca no turno → não acrescenta',
+    () => respAviso('Oi!', [], { quer_alerta: false }), r => r.output === 'Oi!'],
+  ['AV14', 'rodar a garantia sobre o próprio resultado não duplica (frase já contém "aviso")',
+    () => { const r1 = respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false });
+            return respAviso(r1.output, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false }); },
+    r => (r.output.match(/te aviso quando aparecer/g) || []).length === 1],
+];
+for (const [caso, desc, fn, ok] of casosAviso) { const r = fn(); checa('aviso v6', caso, desc, ok(r), JSON.stringify(r).slice(0, 200)); }
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);

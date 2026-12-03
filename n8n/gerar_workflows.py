@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v5.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v6.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -219,8 +219,21 @@ return {
 };
 """
 
+# Preço já formatado para a IA só repassar (achado d do reteste do v5: "R$ 185 000").
+# Padrão brasileiro: "R$ 185.000"; aluguel ganha "/mês"; sem preço = null.
+JS_PRECO = r"""// ---- preço formatado (gerado por n8n/gerar_workflows.py: o mesmo bloco em buscar_imoveis e ver_imovel) ----
+function precoFormatado(i) {
+  const n = Number(i?.preco);
+  if (i?.preco === null || i?.preco === undefined || i?.preco === '' || !Number.isFinite(n) || n <= 0) return null;
+  const v = 'R$ ' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return i.finalidade === 'aluguel' ? v + '/mês' : v;
+}
+// ---- fim do preço formatado ----
+"""
+
 JS_FILTRAR = r"""// FILTRAR IMÓVEIS: a busca é feita em CÓDIGO, não pela IA.
 // Comparar preço, quartos e cidade é trabalho exato; o LLM só escolhe os parâmetros.
+""" + JS_PRECO + r"""
 const p = $('Chamado por outro workflow').item.json;   // parâmetros da busca
 const catalogo = $json;                                 // catálogo (fake hoje, site amanhã)
 
@@ -302,12 +315,14 @@ const semResultado = 'Nenhum imóvel disponível com esse perfil no momento.' +
   (site ? ` Inclua na resposta este link, onde o cliente vê o catálogo completo: ${site}` : '') +
   (alternativas.length
     ? ' Se for sugerir outra opção, sugira SÓ as que estão em "alternativas" (existem no catálogo).'
-    : ' Não há alternativa parecida no catálogo: não sugira outra cidade nem outro tipo.');
+    : ' Não há alternativa parecida no catálogo: não sugira outra cidade nem outro tipo.') +
+  // Achado a do reteste do v5: a IA perguntava o que faltava no perfil e esquecia o aviso.
+  ' Ofereça deixar o perfil anotado para avisar quando surgir um imóvel assim.';
 
 // Resposta enxuta: só o que o agente precisa (economiza tokens e reduz invenção).
 const resumo = i => ({
   codigo: i.codigo, titulo: i.titulo, finalidade: i.finalidade, tipo: i.tipo,
-  cidade: i.cidade, bairro: i.bairro, preco: i.preco, condominio: i.condominio,
+  cidade: i.cidade, bairro: i.bairro, preco: i.preco, preco_formatado: precoFormatado(i), condominio: i.condominio,
   quartos: i.quartos, area_util: i.area_util, aceita_financiamento: i.aceita_financiamento,
   elegivel_mcmv: i.elegivel_mcmv, url: i.url,
 });
@@ -358,6 +373,7 @@ return casos.map((c, i) => {
 """
 
 JS_VER_IMOVEL = r"""// VER IMÓVEL: detalhes de UM imóvel pelo código. Também é código, não IA.
+""" + JS_PRECO + r"""
 const p = $('Chamado por outro workflow').item.json;
 const catalogo = $json;
 if (catalogo.versao !== 1 || !Array.isArray(catalogo.imoveis)) {
@@ -372,7 +388,7 @@ if (!i) return { json: { erro: `imóvel ${codigo} não encontrado no catálogo` 
 const { lat, lng, loteamento_slug, ...detalhes } = i;
 return { json: {
   fonte: catalogo.fonte ?? 'site',
-  imovel: detalhes,
+  imovel: { ...detalhes, preco_formatado: precoFormatado(i) },
   aviso: i.status !== 'disponivel' ? `Este imóvel está ${i.status}. Não ofereça como disponível.` : null,
 } };
 """
@@ -460,7 +476,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v5.md"
+PROMPT_VERSAO = "sistema-v6.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -515,6 +531,10 @@ JS_RESPOSTA_IA = r"""// Resposta da IA + lista das ferramentas que ela chamou (p
 //    vez só (duas ferramentas chamadas no mesmo passo carregam o MESMO texto).
 // 2) HORÁRIO: se pedir_humano avisou que estamos fora do horário e a resposta não diz
 //    quando a equipe volta (dia + hora), a frase pronta da ferramenta vai no fim.
+// 3) AVISO NA BUSCA VAZIA: se buscar_imoveis voltou vazio neste turno (e nenhuma busca do
+//    turno achou algo), o lead ainda não aceitou o aviso e a resposta não oferece aviso,
+//    a frase pronta vai no fim. "Já aceitou" = quer_alerta no lead (vem do "Decidir caminho")
+//    ou atualizar_lead com quer_alerta=true que deu certo neste turno.
 // O reserva só roda quando o principal falha. Então, se ele rodou nesta execução,
 // pelo menos parte da resposta veio dele: o log diz isso, para a comparação de
 // modelos ser honesta.
@@ -559,6 +579,34 @@ if (aviso && texto) {
     texto += '\n\n' + aviso.aviso_horario;
     marcas.push('horario_pelo_codigo');
   }
+}
+
+// Garantia do aviso na busca vazia (achado a do reteste do v5).
+const FRASE_AVISO = 'Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim.';
+let buscaVazia = false, buscaAchou = false, alertaNoTurno = false;
+for (const p of passos) {
+  const r = lerObs(p.observation);
+  if (p.action?.tool === 'buscar_imoveis' && r && !r.erro) {
+    if (Number(r.total_encontrado) === 0) buscaVazia = true; else if (Number(r.total_encontrado) > 0) buscaAchou = true;
+  }
+  if (p.action?.tool === 'atualizar_lead' && r && r.ok === true) {
+    const q = p.action?.toolInput?.quer_alerta;
+    if (q === true || semAcento(q) === 'true') alertaNoTurno = true;
+  }
+}
+// Três situações, separadas de propósito:
+//  - a leitura do "Decidir caminho" falhou -> 'nao_sei': não acrescenta (melhor calar do que repetir);
+//  - lead novo/inexistente ou quer_alerta null/undefined/false -> 'nao': ainda não aceitou;
+//  - quer_alerta === true -> 'sim': já aceitou, não oferece de novo.
+let alertaLead = 'nao_sei';
+try {
+  const d = $('Decidir caminho').item.json;
+  if (d === null || typeof d !== 'object') throw new Error('sem dados do Decidir caminho');
+  alertaLead = d.quer_alerta === true ? 'sim' : 'nao';
+} catch (e) { alertaLead = 'nao_sei'; }
+if (buscaVazia && !buscaAchou && texto && alertaLead === 'nao' && !alertaNoTurno && !semAcento(texto).includes('avis')) {
+  texto += '\n\n' + FRASE_AVISO;
+  marcas.push('aviso_pelo_codigo');
 }
 
 let usouReserva = false;
@@ -745,6 +793,7 @@ return { json: {
   silenciar,
   pedido_explicito: pedidoExplicito,
   trava_venceu: lead.trava_venceu === true,
+  quer_alerta: lead.quer_alerta === true,   // lido pela "Resposta da IA" (garantia do aviso)
 } };
 """
 

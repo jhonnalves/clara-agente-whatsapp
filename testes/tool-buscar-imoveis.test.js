@@ -124,6 +124,38 @@ console.table(casosVer.map(([caso, descricao, params, ok]) => {
   return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
 }));
 
+// ---- v6: preco_formatado (padrão brasileiro) e oferta do aviso na busca vazia ----
+const verCod = (cat, codigo) => rodar(code(ver, 'Detalhar imóvel'), { $env, $json: cat, $: () => ({ item: { json: { codigo } } }) }).json;
+const catPreco = { versao: 1, fonte: 'FAKE', imoveis: [
+  { codigo: 'P-1', finalidade: 'venda', tipo: 'casa', cidade: 'Belém', preco: 1250000, status: 'disponivel' },
+  { codigo: 'P-2', finalidade: 'aluguel', tipo: 'casa', cidade: 'Belém', preco: 1500, status: 'disponivel' },
+  { codigo: 'P-3', finalidade: 'temporada', tipo: 'casa_praia', cidade: 'Salinópolis', preco: null, status: 'disponivel' } ] };
+const pf = (r, cod) => r.resultados.find(x => x.codigo === cod)?.preco_formatado;
+const casosPreco = [
+  ['PF1', 'venda FAKE-0001: "R$ 185.000"', () => pf(buscar({ finalidade: 'compra' }), 'FAKE-0001') === 'R$ 185.000'],
+  ['PF2', 'aluguel FAKE-0002: "R$ 2.200/mês"', () => pf(buscar({ finalidade: 'aluguel' }), 'FAKE-0002') === 'R$ 2.200/mês'],
+  ['PF3', 'venda com milhão: "R$ 1.250.000"', () => pf(buscarEm(catPreco, {}), 'P-1') === 'R$ 1.250.000'],
+  ['PF4', 'aluguel "R$ 1.500/mês"', () => pf(buscarEm(catPreco, {}), 'P-2') === 'R$ 1.500/mês'],
+  ['PF5', 'sem preço: null', () => pf(buscarEm(catPreco, { finalidade: 'temporada' }), 'P-3') === null],
+  ['PF6', 'ver_imovel venda: "R$ 185.000"', () => verCod(catalogo, 'FAKE-0001').imovel.preco_formatado === 'R$ 185.000'],
+  ['PF7', 'ver_imovel aluguel: "R$ 2.200/mês"', () => verCod(catalogo, 'FAKE-0002').imovel.preco_formatado === 'R$ 2.200/mês'],
+  ['PF8', 'ver_imovel sem preço: null', () => verCod(catPreco, 'P-3').imovel.preco_formatado === null],
+];
+const OFERTA = 'Ofereça deixar o perfil anotado para avisar quando surgir um imóvel assim.';
+const casosOferta = [
+  ['AV1', 'busca vazia SEM alternativas: link + oferta do aviso no fim',
+    () => { const m = buscar({ finalidade: 'temporada' }).mensagem; return m.includes('https://imobiliaria.selucia.workers.dev') && m.endsWith(OFERTA); }],
+  ['AV2', 'busca vazia COM alternativas: alternativas + oferta do aviso',
+    () => { const m = buscar({ finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }).mensagem; return /SÓ as que estão em "alternativas"/.test(m) && m.endsWith(OFERTA); }],
+  ['AV3', 'busca vazia sem SITE_URL: oferta continua', () => buscar({ finalidade: 'temporada' }, { SITE_URL: '' }).mensagem.endsWith(OFERTA)],
+  ['AV4', 'com resultado: sem mensagem (sem oferta)', () => buscar({ finalidade: 'compra' }).mensagem === null],
+];
+console.table([...casosPreco, ...casosOferta].map(([caso, descricao, f]) => {
+  const passou = f() === true;
+  if (!passou) falhas++;
+  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
+}));
+
 // O catálogo da busca e o do ver_imovel precisam ser o MESMO código.
 if (code(ver, 'Catálogo FAKE (2 imóveis)') !== code(tool, 'Catálogo FAKE (2 imóveis)')) {
   console.log('FALHOU: catálogos diferentes entre buscar_imoveis e ver_imovel'); falhas++;

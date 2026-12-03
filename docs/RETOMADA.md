@@ -1,7 +1,7 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 02/12/2026. **Fase 5 fechada** (reteste do v5 aprovado). Progresso: 62%.
+> Última atualização: 03/12/2026. **Fase 5 fechada** e **prompt v6 aplicado** (falta o reteste no chat). Progresso: 62%.
 
 ## Próximo passo
 
@@ -9,20 +9,25 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Depois, escolher com o usuário a ordem:**
-   - **Prompt v6 (acabamento):** 5 achados do reteste, já registrados no `ROADMAP.md` (item ✨).
-     O principal é o (a): a busca vazia não oferece o aviso, e a proposta é garantir isso no código,
-     pela `mensagem` do `buscar_imoveis`. Só foi registrado; nada implementado.
-   - **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a troca do
-     catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`.
+2. **Reteste do v6 no chat** (tarefa do usuário, gasta requisições): repetir as msgs 5, 7 e 7b do
+   reteste do v5 e conferir:
+   - a busca vazia oferece o aviso na mesma mensagem (pela IA, ou com `aviso_pelo_codigo` no log);
+   - a pergunta do prazo é aberta, sem listar as categorias;
+   - o cartão do imóvel não se repete;
+   - o preço aparece como "R$ 185.000".
+3. **Depois, a fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a
+   troca do catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`. O novo catálogo precisa
+   manter `preco` e `finalidade`, porque o `preco_formatado` sai deles.
 
 ## Onde estamos
 
 - **Fase 5 pronta:**
-  - lead, trava humana, comandos `#bot`, avisos na tabela `avisos` e prompt v5
-    (`prompts/sistema-v5.md`);
+  - lead, trava humana, comandos `#bot` e avisos na tabela `avisos`;
   - explicação em `docs/COMO-FUNCIONA.md`, seções "Fase 5", "Resultado do roteiro de chat da fase 5",
     "Prompt: v4 → v5", "Diagnóstico de lentidão (02/12)" e "Reteste do v5 (02/12)".
+- **Prompt v6** (`prompts/sistema-v6.md`, desde 03/12), com garantias no código: oferta do aviso
+  na busca vazia (`aviso_pelo_codigo` no log) e `preco_formatado`. Ver `docs/COMO-FUNCIONA.md`,
+  "Prompt: v5 → v6".
 - **Modelos** (desde 02/12):
   - principal: Nemotron 3.5 Lightning com raciocínio `low` (de 5 a 22 s por resposta no reteste);
   - reserva: Gemma, sem a opção de raciocínio;

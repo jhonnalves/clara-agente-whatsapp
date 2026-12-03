@@ -989,7 +989,7 @@ principal.
 - Nenhuma resposta precisou de `texto_dos_passos` nem de `horario_pelo_codigo`: o próprio modelo
   incluiu o horário.
 
-**Achados para o prompt v6** (só registrados, item "Prompt v6 (acabamento)" no `ROADMAP.md`):
+**Achados para o prompt v6** (aplicados em 03/12, ver "Prompt: v5 → v6"):
 - a) A busca vazia não oferece o aviso. O `falta_saber` do `atualizar_lead` puxa a conversa para o
   cadastro e ganha da regra do prompt. Proposta: garantir no código, com a `mensagem` do
   `buscar_imoveis` pedindo a oferta do aviso, como já faz com o link.
@@ -997,6 +997,67 @@ principal.
 - c) Não repetir o cartão de um imóvel já mostrado na conversa.
 - d) Preço "R$ 185 000" → "R$ 185.000", formatado no código.
 - e) "Aceita MCMV e está elegível ao programa" é repetição.
+
+---
+
+## Prompt: v5 → v6
+
+A v6 (`prompts/sistema-v6.md`) é o acabamento com os 5 achados do reteste do v5 (02/12/2026).
+O usuário revisou o diff e o aprovou em 03/12/2026, com dois ajustes: "preço do imóvel" no lugar de
+"valores" e "em qualquer caso (com ou sem alternativas)" na busca vazia.
+
+**Regra usada para dividir o trabalho:** o que é regra fixa vai para o código; o que é jeito de
+falar vai para o prompt.
+
+### No código (`n8n/gerar_workflows.py`)
+
+| Achado | O que mudou | Onde |
+|---|---|---|
+| a) busca vazia sem aviso | A `mensagem` da busca vazia termina com "Ofereça deixar o perfil anotado para avisar quando surgir um imóvel assim.", com ou sem alternativas | `buscar_imoveis` (nó "Filtrar imóveis") |
+| a) garantia | Se a IA ainda assim não oferecer, o código acrescenta "Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim." e marca `aviso_pelo_codigo` no log | nó "Resposta da IA" |
+| d) "R$ 185 000" | `preco_formatado`: "R$ 185.000"; aluguel "R$ 2.200/mês"; sem preço = `null` | `buscar_imoveis` (cada resultado) e `ver_imovel` (dentro de `imovel`), mesmo bloco `JS_PRECO` |
+
+**Quando a garantia do aviso acrescenta a frase** (todas as condições juntas):
+- algum `buscar_imoveis` deste turno voltou com `total_encontrado = 0` e nenhum outro achou algo
+  (busca com `erro` não conta como vazia);
+- o lead ainda não aceitou o aviso:
+  - o "Decidir caminho" agora repassa `quer_alerta` do lead. Lead novo chega com `false`, porque a
+    coluna é `NOT NULL DEFAULT false` e o "Carregar lead" devolve a linha recém-criada;
+  - `null`, `undefined` ou `false` = ainda não aceitou → pode acrescentar;
+  - `true` = já aceitou → não acrescenta;
+  - se a leitura do "Decidir caminho" falhar, não acrescenta: melhor calar do que repetir a oferta a
+    quem já aceitou;
+- não houve neste turno um `atualizar_lead` com `quer_alerta = true` que deu certo;
+- a resposta não contém "avis" (sem acento e sem diferença de maiúsculas). Isso também impede a
+  frase de entrar duas vezes, porque ela mesma contém "aviso".
+
+### No prompt
+
+| Achado | Texto novo | Seção |
+|---|---|---|
+| a) | "Em qualquer caso (com ou sem alternativas), ofereça o aviso na mesma mensagem […] Só pergunte o que falta (valor, prazo) se a pessoa aceitar o aviso." | Regras absolutas (busca vazia) |
+| b) | "Ao perguntar algo, pergunte de forma aberta, como uma pessoa perguntaria (ex.: "Para quando você pensa em se mudar?"). Nunca liste as opções do cadastro." | Qualificação |
+| c) | "Se um imóvel já foi apresentado nesta conversa, não mande o cartão de novo. Responda só o que foi perguntado (ex.: "Sim, continua disponível!")." | Estilo |
+| d) | "Para o preço do imóvel, use sempre preco_formatado." | Estilo |
+| e) | "Quem é elegível ao Minha Casa Minha Vida já aceita financiamento: diga uma vez só." | Estilo |
+
+### Testes novos (todos offline, 0 chamadas ao modelo)
+
+- `tool-buscar-imoveis.test.js`:
+  - PF1–PF8: `preco_formatado` na busca e no `ver_imovel` (venda, aluguel, milhão e sem preço);
+  - AV1–AV4: oferta do aviso na `mensagem` da busca vazia, com e sem alternativas, sem `SITE_URL`, e
+    nenhuma mensagem quando a busca acha algo.
+- `fase5.test.js`, AV1–AV14 (garantia):
+  - **AV1:** 1ª mensagem de cliente novo, busca vazia e IA sem oferta → acrescenta. É o caso da msg 7
+    do reteste;
+  - AV2–AV4: o "Decidir caminho" de um lead novo devolve `false`; `undefined` e `null` também
+    acrescentam;
+  - **AV5:** a leitura do "Decidir caminho" falha → não acrescenta;
+  - AV6–AV8: já aceitou (no lead ou neste turno) → não acrescenta; `atualizar_lead` com erro → ainda
+    acrescenta;
+  - AV9–AV14: a IA já ofereceu, a busca achou algo, uma busca vazia e outra cheia, busca com erro,
+    turno sem busca → não acrescenta; também não duplica.
+- `prompt.test.js` confere que o v6 está em uso e cada frase nova.
 
 ---
 

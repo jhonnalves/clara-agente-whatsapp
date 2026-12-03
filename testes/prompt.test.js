@@ -59,13 +59,20 @@ checa('horário vem de $env.HORARIO_ATENDIMENTO (1 vez, no contexto)', (noPrompt
 checa('perfil salvo vem de $json.resumo_lead (1 vez, no contexto)', (noPrompt.match(/\$json\.resumo_lead/g) || []).length === 1);
 checa('prompt cita as ferramentas atualizar_lead e pedir_humano', /atualizar_lead/.test(noPrompt) && /pedir_humano/.test(noPrompt));
 // v5 (fase 5, depois do roteiro de chat)
-checa('v5 é o prompt em uso', VERSAO === 'sistema-v5.md');
-checa('busca vazia: só sugere o que veio em "alternativas"', noPrompt.includes('Só sugira cidade ou tipo que a ferramenta devolveu em alternativas. Se não veio nenhuma, ofereça o site e o aviso.'));
+checa('busca vazia: só sugere o que veio em "alternativas"', noPrompt.includes('Só sugira cidade ou tipo que a ferramenta devolveu em alternativas. Se não veio nenhuma, ofereça o site.'));
 checa('busca vazia: a sugestão livre "(outra cidade, outro valor)" saiu', !noPrompt.includes('outra cidade, outro valor'));
 checa('mudança 1: não repetir informação', noPrompt.includes('Não repita na mesma mensagem uma informação que já apareceu'));
 checa('mudança 2: palavras da pessoa', noPrompt.includes('use as palavras DELA'));
 checa('mudança 3: não reoferecer + pedir de novo se mudar', noPrompt.includes('Nunca diga "a gente agenda"') &&
   noPrompt.includes('chame pedir_humano de novo, com a mudança no resumo'));
 checa('coerência do horário: exceção para a frase da pedir_humano', noPrompt.includes('A única exceção é a frase sobre o horário que a ferramenta pedir_humano devolver'));
+// v6 (acabamento, depois do reteste do v5)
+checa('v6 é o prompt em uso', VERSAO === 'sistema-v6.md');
+checa('v6: aviso na mesma mensagem, com ou sem alternativas', noPrompt.includes('Em qualquer caso (com ou sem alternativas), ofereça o aviso na mesma mensagem') &&
+  noPrompt.includes('Só pergunte o que falta (valor, prazo) se a pessoa aceitar o aviso.'));
+checa('v6: perguntas abertas, sem listar opções do cadastro', noPrompt.includes('pergunte de forma aberta') && noPrompt.includes('Nunca liste as opções do cadastro.'));
+checa('v6: não repetir o cartão de imóvel já apresentado', noPrompt.includes('não mande o cartão de novo'));
+checa('v6: preço do imóvel via preco_formatado', noPrompt.includes('Para o preço do imóvel, use sempre preco_formatado.'));
+checa('v6: MCMV dito uma vez só', noPrompt.includes('Minha Casa Minha Vida já aceita financiamento: diga uma vez só.'));
 
 process.exit(falhas ? 1 : 0);
