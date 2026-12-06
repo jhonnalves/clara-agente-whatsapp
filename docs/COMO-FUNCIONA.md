@@ -1061,6 +1061,96 @@ falar vai para o prompt.
 
 ---
 
+## Reteste do v6 (03/12)
+
+**Contexto.** Rodado pelo usuário em 03/12, das 16:51 às 17:03, no "Open chat" do fluxo principal.
+- Sessão `teste-66cb4…`, com 4 mensagens (`interacoes` 104 a 107).
+- Modelo: Nemotron 3.5 Lightning em todas, sem reserva e sem erro.
+
+| # | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|
+| 1 | Oi! Quero comprar uma casa em Bragança, até 200 mil, pelo Minha Casa Minha Vida. | `buscar_imoveis`, `atualizar_lead` (+ `texto_dos_passos`) | 18,4 s | ✅ "R$ 185.000" e MCMV dito uma vez. ⚠️ Uma linha `\begin{corto}` no texto, que veio do texto escrito junto com a chamada da ferramenta. ⚠️ "Para fechar o cadastro" e as categorias listadas: (ex.: "até 3 meses", "imediato", "sem pressa") |
+| 2 | Ela ainda está disponível? | nenhuma | 5,6 s | ❌ afirmou "continua disponível" **de memória**, sem `ver_imovel` (no v5 chamava). Causa provável: o exemplo do v6, "Sim, continua disponível!" |
+| 3 | Tem apartamento pra alugar em Salinópolis? | `buscar_imoveis`, `atualizar_lead`, `aviso_pelo_codigo` | 13,1 s | ✅ a IA ofereceu o aviso ("posso anotar seu perfil para a equipe te chamar"). ❌ sem a palavra "avis", e a garantia acrescentou a frase de novo (oferta duplicada). ⚠️ listou as categorias e perguntou o prazo antes de a pessoa aceitar |
+| 4 | Pode anotar sim. | `atualizar_lead` | 13,7 s | ✅ `quer_alerta = true`. ⚠️ listou as mesmas categorias pela 4ª vez (`falta_saber` = "para quando precisa") |
+
+**Origem das categorias em linguagem de cliente** (achado do item 1a):
+- a descrição do campo `prazo` do `atualizar_lead`, que a IA lê no schema da ferramenta, dizia
+  "imediato (agora, urgente) … sem_prazo (sem pressa)";
+- o próprio prompt (v5 e v6) trazia o exemplo "nunca 'até 3 meses'" e dizia que as categorias eram
+  "só para o cadastro";
+- "Para fechar o cadastro" também tem a descrição do `atualizar_lead` como provável origem ("Salva no
+  cadastro do cliente…");
+- o resumo do lead (`ROTULO.prazo`) não foi a origem aqui: ele só entra no prompt quando o prazo já
+  está salvo, e nesta sessão não estava.
+
+---
+
+## Prompt: v6 → v7
+
+A v7 (`prompts/sistema-v7.md`) corrige os achados do reteste do v6. O usuário aprovou o diff em
+03/12/2026 com 4 ajustes (abaixo, marcados com ✳️). Mesma regra de antes: regra fixa no código, jeito
+de falar no prompt. **Novidade da v7:** cada regra nova diz o porquê, para o modelo entender a
+intenção em vez de decorar um exemplo. A msg 2 mostrou o risco: o exemplo do v6 virou resposta pronta.
+
+### No código (`n8n/gerar_workflows.py`)
+
+| O que | Antes → depois | Onde |
+|---|---|---|
+| Descrição do `prazo` | "imediato (agora, urgente) … sem_prazo (sem pressa)" → "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo." | ferramenta `atualizar_lead` (nó do fluxo principal) |
+| ✳️ Descrição do `atualizar_lead` | "Salva no cadastro do cliente" → "Salva no perfil do cliente" | idem |
+| ✳️ Descrição do `ver_imovel` | acrescentado "ou perguntar se ele ainda está disponível" | ferramenta `ver_imovel` (nó do fluxo principal) |
+| Limpeza de markup | linhas que são só `\begin{...}` ou `\end{...}` saem, e as linhas vazias que sobram viram uma; marca `limpeza_pelo_codigo`. Markup no meio de uma frase fica | "Resposta da IA" |
+| "Já ofereceu o aviso" | antes só "avis"; agora também "anot", "te chamar", "te chama", "quando surgir" e "quando aparecer" (sem acento, em minúsculas) | "Resposta da IA" |
+
+As descrições das ferramentas ficam nos nós de ferramenta **do fluxo principal**, e não nas
+sub-workflows. Por isso, só o principal foi reimportado, e nenhuma ferramenta precisou ser
+republicada.
+
+### No prompt
+
+| Regra | Texto novo (resumo) | Por quê (dito no prompt) |
+|---|---|---|
+| Disponibilidade | "Quando a pessoa perguntar se um imóvel ainda está disponível, chame ver_imovel antes de responder, mesmo que ele já tenha aparecido…"; depois, responder curto e sem o cartão; exemplo **depois** da consulta; se não estiver disponível, dizer e oferecer parecidos | o status muda; afirmar de memória pode enganar o cliente |
+| Perguntas abertas | "faça uma pergunta aberta e natural, como um corretor faria no WhatsApp… Não dê opções entre parênteses nem exemplos de resposta." ✳️ "(como os prazos e as formas de pagamento)" no lugar da lista; sem "cadastro" nem "formulário" | as categorias são internas; mostrá-las faz parecer formulário |
+| ✳️ Categorias (linha 67) | "…são códigos internos do sistema. Com a pessoa, use as palavras DELA…"; saíram "só para o cadastro" e "nunca 'até 3 meses'" | não plantar a forma de cliente da categoria |
+| Busca vazia | "Ofereça o aviso e pare aí: espere a resposta. Só pergunte o que falta (valor, prazo) depois que a pessoa aceitar." | ela pode nem querer o aviso; perguntar antes parece coleta à força |
+
+### Testes novos (offline, 0 chamadas ao modelo)
+
+- `fase5.test.js`:
+  - AO1–AO7: a msg 3 exata do reteste não duplica mais; cada trecho novo conta como oferta; sem
+    nenhum trecho, a frase ainda entra;
+  - LM1–LM7: a msg 1 exata perde a linha `\begin{corto}` (também quando ela vem do texto do passo),
+    sai `\end{...}`, a última linha não fica vazia, markup no meio da frase fica, texto normal não é
+    marcado, e uma resposta só de markup vira a mensagem de desculpa;
+  - G8–G10: descrição do `prazo` só com códigos, `atualizar_lead` sem "cadastro" e `ver_imovel` para
+    disponibilidade.
+- `prompt.test.js`: v7 em uso, cada frase nova com o seu porquê, e confere que saíram a frase antiga
+  do aviso, o exemplo "Sim, continua disponível!", "até 3 meses" e "sem pressa".
+
+### Varredura: o que a IA ainda lê com "cadastro" ou categorias em linguagem de cliente
+
+Só registrado (nada foi mudado além dos 4 pontos aprovados):
+- **"cadastro":** não sobrou nenhuma ocorrência no gerador nem no corpo do prompt.
+- **"formulário" no prompt:** aparece no Objetivo ("sem parecer um formulário") e na regra nova. As
+  duas são instruções para a IA, não frases para o cliente.
+- **Opções entre parênteses no próprio prompt** (Qualificação): "finalidade (compra, aluguel ou
+  temporada)" e "forma de pagamento (à vista, financiamento ou Minha Casa Minha Vida, só se for
+  compra)". Isso contradiz a regra nova "não dê opções entre parênteses" e pode ensinar o formato.
+- **Resumo do lead (`[[LEAD]]`, rótulos do bloco comum):** "prazo: até 3 meses", "sem pressa", "de 3
+  a 6 meses", "ainda não sabe", "à vista". Entra no prompt quando o dado já está salvo. É o mesmo
+  caso da msg 4 do roteiro da fase 5 ("2 meses" virou "até 3 meses").
+- **`falta_saber` do `atualizar_lead`:** "se é compra, aluguel ou temporada" lista opções. Os outros
+  itens ("faixa de valor", "para quando precisa"…) não listam.
+- **Descrições de campos com tradução para o cliente:** `financiamento` no `atualizar_lead` ("a_vista,
+  financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe") e no `buscar_imoveis` ("mcmv
+  (Minha Casa Minha Vida) ou financiamento").
+- **Mensagens de erro do `atualizar_lead`:** listam os códigos aceitos ("Use imediato, ate_3_meses…").
+  São códigos, e só aparecem quando a IA erra o valor.
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**

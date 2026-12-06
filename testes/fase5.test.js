@@ -293,6 +293,72 @@ const casosAviso = [
 ];
 for (const [caso, desc, fn, ok] of casosAviso) { const r = fn(); checa('aviso v6', caso, desc, ok(r), JSON.stringify(r).slice(0, 200)); }
 
+// ------------------------------------------------------------ v7: "já ofereceu" sem a palavra "aviso"
+// Texto EXATO da IA na msg 3 do reteste do v6 (interacoes.id 106, sem a frase que a garantia acrescentou).
+const MSG3_V6 = [
+  'Não temos apartamento para alugar em Salinópolis no momento. O catálogo não tem imóveis com esse perfil agora.',
+  '',
+  'Você pode conferir todas as opções no site: https://imobiliaria.selucia.workers.dev',
+  '',
+  'Se quiser, posso anotar seu perfil para a equipe te chamar quando surgir algo parecido em Salinópolis (ou na região). Só me diz: *para quando você pensa em se mudar?* (ex.: "até 3 meses", "imediato", "sem pressa").',
+].join('\n');
+const BASE_VAZIA = 'Não temos esse perfil agora. Veja o site: https://exemplo.';
+const casosOferta7 = [
+  ['AO1', 'texto exato da msg 3 do reteste do v6 ("anotar", "te chamar", "quando surgir") → não duplica', MSG3_V6],
+  ['AO2', '"anot": "Quer que eu deixe anotado?"', BASE_VAZIA + ' Quer que eu deixe anotado?'],
+  ['AO3', '"te chamar": "a equipe pode te chamar depois"', BASE_VAZIA + ' Se preferir, a equipe pode te chamar depois.'],
+  ['AO4', '"te chama": "a gente te chama"', BASE_VAZIA + ' Se surgir, a gente te chama.'],
+  ['AO5', '"quando surgir": "Posso guardar seu contato para quando surgir algo?"', BASE_VAZIA + ' Posso guardar seu contato para quando surgir algo?'],
+  ['AO6', '"quando aparecer" com acento/maiúsculas: "QUANDO APARECER"', BASE_VAZIA + ' Falo com você QUANDO APARECER.'],
+];
+for (const [caso, desc, texto] of casosOferta7) {
+  const r = respAviso(texto, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false });
+  checa('aviso v7', caso, desc, r.output === texto && !r.tools.includes('aviso_pelo_codigo'), JSON.stringify(r).slice(0, 200));
+}
+{
+  const r = respAviso(BASE_VAZIA, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false });
+  checa('aviso v7', 'AO7', 'sem nenhum desses trechos → ainda acrescenta', r.tools.includes('aviso_pelo_codigo') && r.output.endsWith(FRASE_AVISO), r.output);
+}
+
+// ------------------------------------------------------------ v7: limpeza de restos de markup
+// Texto EXATO da msg 1 do reteste do v6 (interacoes.id 104): "\begin{corto}" numa linha sozinha.
+const MSG1_ANTES = 'Oi! Sou a Clara, assistente virtual da Terra Firme. Vamos encontrar casas em Bragança com até 200 mil pelo Minha Casa Minha Vida.';
+const MSG1_DEPOIS = [
+  'Encontrei uma casa que combina com o que você pediu:',
+  '',
+  '*FAKE-0001* – Casa de 3 quartos com quintal, no Centro de Bragança',
+  'Preço: R$ 185.000',
+  'Aceita financiamento MCMV: sim',
+  '🔗 https://imobiliaria.selucia.workers.dev/imoveis/FAKE-0001',
+  '',
+  'Essa é a única disponível agora com essas características.',
+].join('\n');
+const MSG1_V6 = MSG1_ANTES + '\n\n\n\\begin{corto}\n\n' + MSG1_DEPOIS;
+const casosLimpeza = [
+  ['LM1', 'msg 1 do reteste do v6: sai a linha "\\begin{corto}" e sobra 1 linha vazia só',
+    () => respIA(MSG1_V6, []),
+    r => r.output === MSG1_ANTES + '\n\n' + MSG1_DEPOIS && r.tools.includes('limpeza_pelo_codigo')],
+  ['LM2', 'o resto veio do texto do passo (messageLog do buscar_imoveis), como no reteste',
+    () => respIA(MSG1_DEPOIS, [passo('buscar_imoveis', MSG1_ANTES + '\n\n\n\\begin{corto}')]),
+    r => r.output === MSG1_ANTES + '\n\n' + MSG1_DEPOIS && r.tools.includes('limpeza_pelo_codigo') && r.tools.includes('texto_dos_passos')],
+  ['LM3', '"\\end{...}" e espaços em volta também saem',
+    () => respIA('Linha 1.\n  \\end{corto}  \nLinha 2.', []),
+    r => r.output === 'Linha 1.\nLinha 2.' && r.tools.includes('limpeza_pelo_codigo')],
+  ['LM4', 'resto de markup como ÚLTIMA linha: sai sem deixar linha vazia no fim',
+    () => respIA('Tudo certo!\n\n\\end{corto}', []),
+    r => r.output === 'Tudo certo!' && r.tools.includes('limpeza_pelo_codigo')],
+  ['LM5', 'markup no meio de uma frase NÃO é mexido (e não marca)',
+    () => respIA('O comando \\begin{x} aparece aqui.', []),
+    r => r.output === 'O comando \\begin{x} aparece aqui.' && !r.tools.includes('limpeza_pelo_codigo')],
+  ['LM6', 'texto normal: nada muda e não marca',
+    () => respIA('Resposta normal.\n\nOutra linha.', []),
+    r => r.output === 'Resposta normal.\n\nOutra linha.' && !r.tools.includes('limpeza_pelo_codigo')],
+  ['LM7', 'só resto de markup: vira resposta vazia → mensagem de desculpa + erro no log',
+    () => respIA('\\begin{corto}', []),
+    r => /não consegui responder/.test(r.output) && r.erro === 'resposta vazia do modelo'],
+];
+for (const [caso, desc, fn, ok] of casosLimpeza) { const r = fn(); checa('limpeza v7', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);
@@ -311,6 +377,11 @@ for (const t of ['atualizar_lead', 'pedir_humano']) {
 }
 const semEnvio = [main, atualizar, pedir, notificar].every(w => !w.nodes.some(n => /evolution|httpRequest/i.test(n.type)));
 checa('fluxo', 'G6', 'nenhum workflow tem nó de envio (Evolution/HTTP)', semEnvio);
+const descCampo = (no, campo) => (ferr(no).parameters.workflowInputs.value[campo].match(/\$fromAI\('[^']+', `([^`]*)`/) || [])[1] || '';
+checa('fluxo', 'G8', 'v7: prazo do atualizar_lead só com códigos internos (sem "sem pressa"/"agora, urgente")',
+  descCampo('atualizar_lead', 'prazo').startsWith('Código interno, nunca mostre ao cliente:') && !/sem pressa|urgente|até 3/.test(descCampo('atualizar_lead', 'prazo')), descCampo('atualizar_lead', 'prazo'));
+checa('fluxo', 'G9', 'v7: descrição do atualizar_lead sem "cadastro"', !/cadastro/i.test(ferr('atualizar_lead').parameters.description));
+checa('fluxo', 'G10', 'v7: ver_imovel também para "ainda está disponível?"', ferr('ver_imovel').parameters.description.includes('ou perguntar se ele ainda está disponível'));
 checa('fluxo', 'G7', 'nada publicado no JSON (active = false)', [main, atualizar, pedir, notificar].every(w => w.active === false));
 
 console.table(resultados);

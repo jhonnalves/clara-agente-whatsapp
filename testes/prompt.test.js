@@ -67,12 +67,22 @@ checa('mudança 3: não reoferecer + pedir de novo se mudar', noPrompt.includes(
   noPrompt.includes('chame pedir_humano de novo, com a mudança no resumo'));
 checa('coerência do horário: exceção para a frase da pedir_humano', noPrompt.includes('A única exceção é a frase sobre o horário que a ferramenta pedir_humano devolver'));
 // v6 (acabamento, depois do reteste do v5)
-checa('v6 é o prompt em uso', VERSAO === 'sistema-v6.md');
-checa('v6: aviso na mesma mensagem, com ou sem alternativas', noPrompt.includes('Em qualquer caso (com ou sem alternativas), ofereça o aviso na mesma mensagem') &&
-  noPrompt.includes('Só pergunte o que falta (valor, prazo) se a pessoa aceitar o aviso.'));
-checa('v6: perguntas abertas, sem listar opções do cadastro', noPrompt.includes('pergunte de forma aberta') && noPrompt.includes('Nunca liste as opções do cadastro.'));
-checa('v6: não repetir o cartão de imóvel já apresentado', noPrompt.includes('não mande o cartão de novo'));
+checa('v6: aviso na mesma mensagem, com ou sem alternativas', noPrompt.includes('Em qualquer caso (com ou sem alternativas), ofereça o aviso na mesma mensagem'));
 checa('v6: preço do imóvel via preco_formatado', noPrompt.includes('Para o preço do imóvel, use sempre preco_formatado.'));
 checa('v6: MCMV dito uma vez só', noPrompt.includes('Minha Casa Minha Vida já aceita financiamento: diga uma vez só.'));
+// v7 (depois do reteste do v6; cada regra nova explica o porquê)
+checa('v7 é o prompt em uso', VERSAO === 'sistema-v7.md');
+checa('v7: oferece o aviso e espera (com o porquê)', noPrompt.includes('Ofereça o aviso e pare aí: espere a resposta. Só pergunte o que falta (valor, prazo) depois que a pessoa aceitar.') &&
+  noPrompt.includes('faz parecer que estamos coletando dados à força'));
+checa('v6 → v7: a frase antiga do aviso saiu', !noPrompt.includes('Só pergunte o que falta (valor, prazo) se a pessoa aceitar o aviso.'));
+checa('v7: pergunta aberta, sem opções nem exemplos de resposta (com o porquê)', noPrompt.includes('faça uma pergunta aberta e natural, como um corretor faria no WhatsApp') &&
+  noPrompt.includes('Não dê opções entre parênteses nem exemplos de resposta.') && noPrompt.includes('faz a conversa parecer um formulário'));
+checa('v7: proíbe "cadastro" e "formulário" com a pessoa', noPrompt.includes('não use as palavras "cadastro" nem "formulário" com a pessoa'));
+checa('v7: categorias são códigos internos (sem o exemplo "até 3 meses")', noPrompt.includes('são códigos internos do sistema. Com a pessoa, use as palavras DELA: se ela disse "2 meses", fale "2 meses".') &&
+  !noPrompt.includes('nunca "até 3 meses"') && !noPrompt.includes('só para o cadastro'));
+checa('v7: o prompt não lista as categorias de prazo em linguagem de cliente', !/sem pressa|até 3 meses/.test(noPrompt));
+checa('v7: disponibilidade = chamar ver_imovel antes, com o porquê', noPrompt.includes('chame ver_imovel antes de responder, mesmo que ele já tenha aparecido na conversa') &&
+  noPrompt.includes('afirmar de memória pode enganar o cliente') && noPrompt.includes('não mande o cartão de novo'));
+checa('v6 → v7: o exemplo "Sim, continua disponível!" (sem consulta) saiu', !noPrompt.includes('"Sim, continua disponível!"'));
 
 process.exit(falhas ? 1 : 0);

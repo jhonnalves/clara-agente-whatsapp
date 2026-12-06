@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v6.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v7.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -476,7 +476,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v6.md"
+PROMPT_VERSAO = "sistema-v7.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -561,6 +561,16 @@ junta(final);
 if (partes.some(p => p !== final)) marcas.push('texto_dos_passos');
 let texto = partes.join('\n\n');
 
+// LIMPEZA: linhas que são só resto de markup (ex.: "\begin{corto}", visto no reteste do v6,
+// vindo do texto escrito junto com a chamada de uma ferramenta). Sai a linha inteira e as
+// linhas vazias que sobrarem viram uma só. Markup NO MEIO de uma frase não é mexido.
+const RESTO_MARKUP = /^[ \t]*\\(begin|end)\{[^}\n]*\}[ \t]*$/;
+const linhas = texto.split('\n');
+if (linhas.some(l => RESTO_MARKUP.test(l))) {
+  texto = linhas.filter(l => !RESTO_MARKUP.test(l)).join('\n').replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim();
+  marcas.push('limpeza_pelo_codigo');
+}
+
 // Garantia do horário (dado calculado pela ferramenta pedir_humano, não pela IA).
 const semAcento = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const lerObs = o => { try { const v = typeof o === 'string' ? JSON.parse(o) : o; return Array.isArray(v) ? v[0] : v; } catch (e) { return null; } };
@@ -604,7 +614,11 @@ try {
   if (d === null || typeof d !== 'object') throw new Error('sem dados do Decidir caminho');
   alertaLead = d.quer_alerta === true ? 'sim' : 'nao';
 } catch (e) { alertaLead = 'nao_sei'; }
-if (buscaVazia && !buscaAchou && texto && alertaLead === 'nao' && !alertaNoTurno && !semAcento(texto).includes('avis')) {
+// "Já ofereceu": a IA pode oferecer sem a palavra "aviso" (reteste do v6, msg 3: "posso anotar
+// seu perfil para a equipe te chamar"). Qualquer um destes trechos conta como oferta.
+const JA_OFERECEU = ['avis', 'anot', 'te chamar', 'te chama', 'quando surgir', 'quando aparecer'];
+const textoPlano = semAcento(texto);
+if (buscaVazia && !buscaAchou && texto && alertaLead === 'nao' && !alertaNoTurno && !JA_OFERECEU.some(t => textoPlano.includes(t))) {
   texto += '\n\n' + FRASE_AVISO;
   marcas.push('aviso_pelo_codigo');
 }
@@ -1333,10 +1347,10 @@ main_nodes = [
          ("financiamento", "string", "mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.")]),
     ferramenta("ver_imovel", WF_VER, "TF | tool ver_imovel (FAKE)", [3760, 640],
         "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, "
-        "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado.",
+        "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado ou perguntar se ele ainda está disponível.",
         [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: FAKE-0001).")]),
     ferramenta("atualizar_lead", WF_ATUALIZAR, NOME_ATUALIZAR, [3900, 640],
-        "Salva no cadastro do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
+        "Salva no perfil do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
         "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
         "saber, ou um campo erro explicando o valor inválido.",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora."),
@@ -1345,7 +1359,7 @@ main_nodes = [
          ("valor_min", "number", "Valor mínimo em reais, número inteiro. 0 se não disse."),
          ("valor_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000; 2 mil por mês = 2000). 0 se não disse."),
          ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse."),
-         ("prazo", "string", "imediato (agora, urgente), ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo (sem pressa). Vazio se não disse."),
+         ("prazo", "string", "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo. Vazio se não disse."),
          ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum."),
          ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar o perfil anotado para a equipe chamá-la quando surgir algo. Senão false.")],
         fixos=[("telefone", "={{ $json.telefone }}")]),
