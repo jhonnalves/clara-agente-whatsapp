@@ -402,6 +402,95 @@ const casosLink = [
 ];
 for (const [caso, desc, fn, ok] of casosLink) { const r = fn(); checa('link v8', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
 
+// ------------------------------------------------------------ v9: exemplo depois de pergunta + apresentação
+// Textos EXATOS do reteste do v8 (interacoes 133, 134 e 137; to_json do banco).
+const MSG1_V8 = 'Que ótimo! Para começar, qual é a faixa de valor que você tem em mente para a casa? (ex.: "até R$ 300 mil" ou "entre R$ 200 e R$ 400 mil")';
+const MSG2_V8 = 'E para quando você precisa? (ex.: "até o fim do ano", "em breve", "ainda está estudando")';
+const MSG4_V8 = 'No momento não temos apartamento para alugar em Salinópolis. Você pode conferir todas as opções no site: https://imobiliaria.selucia.workers.dev. Também temos um apartamento para alugar em Belém, se quiser ampliar a busca.  \n\nQuer que eu deixe anotado para a equipe te chamar quando aparecer algo assim em Salinópolis?';
+const APRES = 'Oi! Sou a Clara, assistente virtual da Terra Firme.';
+const ENV9 = { LLM_MODEL: 'm', SITE_URL: SITE, ASSISTENTE_NOME: 'Clara' };
+// primeira: valor de primeira_resposta no "Decidir caminho"; 'ERRO' = a leitura falha
+const resp9 = (output, primeira, passos = [], env = ENV9) => rodar(code(main, 'Resposta da IA'), {
+  $env: env, $json: { output, intermediateSteps: passos },
+  $: nome => {
+    if (nome === 'Decidir caminho') {
+      if (primeira === 'ERRO') throw new Error('Paired item data unavailable');
+      return { item: { json: { quer_alerta: false, primeira_resposta: primeira } } };
+    }
+    return { isExecuted: false };
+  } }).json;
+const casosV9 = [
+  // exemplo depois de pergunta
+  ['EX1', 'texto exato da msg 1: sai o "(ex.: ...)" depois da pergunta (2ª resposta, sem apresentação)',
+    () => resp9(MSG1_V8, false),
+    r => r.output === 'Que ótimo! Para começar, qual é a faixa de valor que você tem em mente para a casa?' && r.tools.includes('exemplo_removido_pelo_codigo')],
+  ['EX2', 'texto exato da msg 2: sai o "(ex.: ...)" com 3 exemplos',
+    () => resp9(MSG2_V8, false),
+    r => r.output === 'E para quando você precisa?' && r.tools.includes('exemplo_removido_pelo_codigo')],
+  ['EX3', '"(por exemplo ...)" e "(exemplo: ...)" depois de "?" também saem, e o texto seguinte fica',
+    () => resp9('Qual cidade? (por exemplo, Belém)\n\nE o tipo? (exemplo: casa). Te ajudo já.', false),
+    r => r.output === 'Qual cidade?\n\nE o tipo? Te ajudo já.'],
+  ['EX4', '"(ex.:" no meio de frase que não é pergunta → não mexe',
+    () => resp9('Aceita várias formas (ex.: MCMV e financiamento). Quer ver?', false),
+    r => r.output === 'Aceita várias formas (ex.: MCMV e financiamento). Quer ver?' && !r.tools.includes('exemplo_removido_pelo_codigo')],
+  ['EX5', 'parêntese que não é exemplo, depois de pergunta → não mexe',
+    () => resp9('Quer ver a casa? (fica no Centro de Bragança)', false),
+    r => r.output === 'Quer ver a casa? (fica no Centro de Bragança)' && !r.tools.includes('exemplo_removido_pelo_codigo')],
+  ['EX6', 'palavra que começa com "ex" não é exemplo: "(extra: ...)" fica',
+    () => resp9('Tem vaga? (extra: garagem coberta)', false), r => r.output === 'Tem vaga? (extra: garagem coberta)'],
+  // apresentação
+  ['AP1', '1ª resposta sem o nome → acrescenta a apresentação no início',
+    () => resp9('Tenho uma casa em Bragança.', true),
+    r => r.output === APRES + ' Tenho uma casa em Bragança.' && r.tools.includes('apresentacao_pelo_codigo')],
+  ['AP2', '1ª resposta que já tem o nome → não mexe',
+    () => resp9('Olá! Aqui é a Clara, da Terra Firme. Tenho uma casa.', true),
+    r => r.output === 'Olá! Aqui é a Clara, da Terra Firme. Tenho uma casa.' && !r.tools.includes('apresentacao_pelo_codigo')],
+  ['AP3', 'começa com "Oi!" → troca só a saudação (sem "Oi! ... Oi!")',
+    () => resp9('Oi! Tudo bem? Tenho uma casa em Bragança.', true),
+    r => r.output === APRES + ' Tudo bem? Tenho uma casa em Bragança.' && (r.output.match(/\bOi\b/g) || []).length === 1],
+  ['AP4', '"Olá," vira "Oi!" (e a frase seguinte ganha maiúscula); "Bom dia!", "Boa tarde!" e "Boa noite!" são mantidos',
+    () => [resp9('Olá, tudo bem? Posso ajudar.', true).output, resp9('Bom dia! Posso ajudar.', true).output,
+           resp9('Boa tarde! Posso ajudar.', true).output, resp9('boa noite, posso ajudar.', true).output],
+    r => r[0] === APRES + ' Tudo bem? Posso ajudar.' &&
+         r[1] === 'Bom dia! Sou a Clara, assistente virtual da Terra Firme. Posso ajudar.' &&
+         r[2] === 'Boa tarde! Sou a Clara, assistente virtual da Terra Firme. Posso ajudar.' &&
+         r[3] === 'Boa noite! Sou a Clara, assistente virtual da Terra Firme. Posso ajudar.'],
+  ['AP4b', 'saudação com vocativo mantida: "Bom dia, Maria!" → "Bom dia, Maria! Sou a Clara, ..."',
+    () => resp9('Bom dia, Maria! Tenho uma casa.', true),
+    r => r.output === 'Bom dia, Maria! Sou a Clara, assistente virtual da Terra Firme. Tenho uma casa.'],
+  ['AP5', 'vocativo mantido: "Oi, Maria!" → "Oi, Maria! Sou a Clara, ..."',
+    () => resp9('Oi, Maria! Tenho uma casa.', true),
+    r => r.output === 'Oi, Maria! Sou a Clara, assistente virtual da Terra Firme. Tenho uma casa.'],
+  ['AP6', '2ª resposta (primeira_resposta = false) → não mexe',
+    () => resp9('Tenho uma casa em Bragança.', false), r => r.output === 'Tenho uma casa em Bragança.' && !r.tools.includes('apresentacao_pelo_codigo')],
+  ['AP7', 'leitura do "Decidir caminho" falha → não mexe',
+    () => resp9('Tenho uma casa em Bragança.', 'ERRO'), r => r.output === 'Tenho uma casa em Bragança.'],
+  ['AP8', 'texto que começa com cartão vai num parágrafo separado',
+    () => resp9('*FAKE-0001* – Casa em Bragança', true), r => r.output === APRES + '\n\n*FAKE-0001* – Casa em Bragança'],
+  ['AP9', 'ASSISTENTE_NOME de outra assistente vale (e vazio cai em "Clara")',
+    () => [resp9('Posso ajudar.', true, [], { LLM_MODEL: 'm', ASSISTENTE_NOME: 'Lia' }).output, resp9('Posso ajudar.', true, [], { LLM_MODEL: 'm' }).output],
+    r => r[0] === 'Oi! Sou a Lia, assistente virtual da Terra Firme. Posso ajudar.' && r[1] === APRES + ' Posso ajudar.'],
+  ['AP10', 'texto exato da msg 1 como 1ª resposta: tira o exemplo E apresenta',
+    () => resp9(MSG1_V8, true),
+    r => r.output === APRES + ' Que ótimo! Para começar, qual é a faixa de valor que você tem em mente para a casa?' &&
+         r.tools.includes('apresentacao_pelo_codigo') && r.tools.includes('exemplo_removido_pelo_codigo')],
+  ['AP11', 'texto exato da msg 4 como 1ª resposta (busca vazia): apresenta, sem link nem aviso a mais',
+    () => resp9(MSG4_V8, true, [passoIn('buscar_imoveis', VAZIA)]),
+    r => r.output === APRES + ' ' + MSG4_V8 && r.tools.includes('apresentacao_pelo_codigo') &&
+         !r.tools.includes('link_pelo_codigo') && !r.tools.includes('aviso_pelo_codigo')],
+  // de onde vem o sinal
+  ['DP1', '"Decidir caminho": banco diz que a IA nunca respondeu → primeira_resposta true',
+    () => decidir('5591900000098', 'oi', { ia_ja_respondeu: false }), r => r.primeira_resposta === true],
+  ['DP2', '"Decidir caminho": a IA já respondeu → false',
+    () => decidir('5591900000098', 'oi', { ia_ja_respondeu: true }), r => r.primeira_resposta === false],
+  ['DP3', '"Decidir caminho": sem o dado (coluna ausente) → false (não apresenta)',
+    () => decidir('5591900000098', 'oi'), r => r.primeira_resposta === false],
+  ['DP4', '"Carregar lead" calcula ia_ja_respondeu só com respostas da IA (modelo preenchido e sem erro)',
+    () => main.nodes.find(x => x.name === 'Carregar lead').parameters.query,
+    q => /EXISTS \(SELECT 1 FROM interacoes i\s+WHERE i\.telefone = \$1 AND i\.modelo IS NOT NULL AND i\.erro IS NULL\) AS ia_ja_respondeu/.test(q)],
+];
+for (const [caso, desc, fn, ok] of casosV9) { const r = fn(); checa('v9', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);
@@ -425,6 +514,11 @@ checa('fluxo', 'G8', 'v7: prazo do atualizar_lead só com códigos internos (sem
   descCampo('atualizar_lead', 'prazo').startsWith('Código interno, nunca mostre ao cliente:') && !/sem pressa|urgente|até 3/.test(descCampo('atualizar_lead', 'prazo')), descCampo('atualizar_lead', 'prazo'));
 checa('fluxo', 'G9', 'v7: descrição do atualizar_lead sem "cadastro"', !/cadastro/i.test(ferr('atualizar_lead').parameters.description));
 checa('fluxo', 'G10', 'v7: ver_imovel também para "ainda está disponível?"', ferr('ver_imovel').parameters.description.includes('ou perguntar se ele ainda está disponível'));
+checa('fluxo', 'G12', 'v9: atualizar_lead diz que o que falta saber é para depois de buscar', (() => {
+  const d = ferr('atualizar_lead').parameters.description;
+  return d.includes('O que falta saber é para refinar depois: se ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.') &&
+    !/cadastro|perfil anotado|cham[aá]-la/.test(d);
+})());
 checa('fluxo', 'G11', 'v8: quer_alerta sem "chamá-la" e sem "perfil anotado" (a IA copiava)', (() => {
   const d = descCampo('atualizar_lead', 'quer_alerta');
   return d.includes('deixar anotado para a equipe chamar quando surgir algo') && !/cham[aá]-la|perfil anotado/.test(d);

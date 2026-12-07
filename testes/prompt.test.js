@@ -84,9 +84,8 @@ checa('v7: disponibilidade = chamar ver_imovel antes, com o porquê', noPrompt.i
   noPrompt.includes('afirmar de memória pode enganar o cliente') && noPrompt.includes('não mande o cartão de novo'));
 checa('v6 → v7: o exemplo "Sim, continua disponível!" (sem consulta) saiu', !noPrompt.includes('"Sim, continua disponível!"'));
 // v8 (depois do reteste do v7; frases que o cliente pode ver já escritas para ele)
-checa('v8 é o prompt em uso', VERSAO === 'sistema-v8.md');
-checa('v8 (a): uma pergunta por mensagem, com o porquê e a prioridade', noPrompt.includes('Faça uma pergunta por mensagem e espere a resposta') &&
-  noPrompt.includes('cansam quem está lendo no celular') && noPrompt.includes('pergunte primeiro a que mais ajuda a busca'));
+checa('v8 (a): uma pergunta por mensagem, com o porquê', noPrompt.includes('Faça uma pergunta por mensagem e espere a resposta') &&
+  noPrompt.includes('cansam quem está lendo no celular'));
 checa('v7 → v8 (a): as opções entre parênteses da Qualificação saíram', !noPrompt.includes('(compra, aluguel ou temporada)') &&
   !noPrompt.includes('(à vista, financiamento ou Minha Casa Minha Vida'));
 checa('v8 (b): salvar nos bastidores, sem comentar', noPrompt.includes('Salvar acontece nos bastidores') && !noPrompt.includes('Salvar é silencioso'));
@@ -102,5 +101,13 @@ checa('v8: busca vazia com exemplo adaptável, sem "não temos esse perfil"', no
   !noPrompt.includes('não temos esse perfil'));
 checa('v8: [[LEAD]] marcado como dado interno', /dados internos: use para não perguntar de novo, não repita para o cliente\): /.test(noPrompt));
 checa('v8: exemplo de pergunta do corretor na dúvida', noPrompt.includes('"Quer que um corretor continue o atendimento com você?"'));
+// v9 (depois do reteste do v8: a msg 2 só perguntou o prazo, sem buscar)
+checa('v9 é o prompt em uso', VERSAO === 'sistema-v9.md');
+checa('v9: com finalidade, tipo e cidade, buscar e mostrar antes de perguntar valor ou prazo', noPrompt.includes(
+  'Assim que souber o que a pessoa quer fazer (comprar, alugar ou temporada), o tipo de imóvel e a cidade, chame buscar_imoveis e mostre o que encontrou, mesmo sem saber o valor ou o prazo (se faltar tipo ou cidade, você ainda pode buscar só com a finalidade).'));
+checa('v9: o porquê e "uma pergunta só" depois de mostrar', noPrompt.includes('perguntar tudo antes de mostrar algo faz o atendimento parecer um questionário') &&
+  noPrompt.includes('Depois de mostrar, se faltar algo para refinar a busca, faça uma pergunta só.'));
+checa('v8 → v9: "pergunte primeiro a que mais ajuda a busca" saiu', !noPrompt.includes('pergunte primeiro a que mais ajuda a busca'));
+checa('v9: a regra de só perguntar a finalidade antes de buscar continua', noPrompt.includes('Se a pessoa ainda não disse se quer comprar, alugar ou temporada, pergunte só isso antes de buscar.'));
 
 process.exit(falhas ? 1 : 0);

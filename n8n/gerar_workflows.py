@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v8.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v9.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -476,7 +476,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v8.md"
+PROMPT_VERSAO = "sistema-v9.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -535,6 +535,9 @@ JS_RESPOSTA_IA = r"""// Resposta da IA + lista das ferramentas que ela chamou (p
 //    turno achou algo), o lead ainda não aceitou o aviso e a resposta não oferece aviso,
 //    a frase pronta vai no fim. "Já aceitou" = quer_alerta no lead (vem do "Decidir caminho")
 //    ou atualizar_lead com quer_alerta=true que deu certo neste turno.
+// 4) LINK DO SITE na busca vazia (v8), LIMPEZA de markup (v7) e EXEMPLO DEPOIS DE PERGUNTA (v9).
+// 5) APRESENTAÇÃO (v9): na primeira resposta da IA ao telefone, se o nome da assistente não
+//    aparece, "Oi! Sou a <nome>, assistente virtual da Terra Firme." no início.
 // O reserva só roda quando o principal falha. Então, se ele rodou nesta execução,
 // pelo menos parte da resposta veio dele: o log diz isso, para a comparação de
 // modelos ser honesta.
@@ -569,6 +572,16 @@ const linhas = texto.split('\n');
 if (linhas.some(l => RESTO_MARKUP.test(l))) {
   texto = linhas.filter(l => !RESTO_MARKUP.test(l)).join('\n').replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim();
   marcas.push('limpeza_pelo_codigo');
+}
+
+// EXEMPLO DEPOIS DE PERGUNTA (reteste do v8, msgs 1 e 2: "...para a casa? (ex.: "até R$ 300 mil"
+// ou ...)"). Exemplo de resposta transforma a pergunta em formulário. Sai só o parêntese que
+// começa com "ex."/"exemplo"/"por exemplo" e vem LOGO depois de um "?". Outros parênteses e
+// "(ex.:" no meio de uma frase que não é pergunta ficam.
+const EXEMPLO_POS_PERGUNTA = /\?[ \t]*\((?:ex\.?|exemplos?|por exemplo)(?=[\s:,.])[^()\n]*\)[ \t]*\.?/gi;
+if (EXEMPLO_POS_PERGUNTA.test(texto)) {
+  texto = texto.replace(EXEMPLO_POS_PERGUNTA, '?').trim();
+  marcas.push('exemplo_removido_pelo_codigo');
 }
 
 // Garantia do horário (dado calculado pela ferramenta pedir_humano, não pela IA).
@@ -617,9 +630,11 @@ if (buscaVazia && !buscaAchou && texto && siteUrl && !texto.includes(siteUrl)) {
 //  - lead novo/inexistente ou quer_alerta null/undefined/false -> 'nao': ainda não aceitou;
 //  - quer_alerta === true -> 'sim': já aceitou, não oferece de novo.
 let alertaLead = 'nao_sei';
+let decidir = null;   // também usado pela garantia da apresentação, lá embaixo
 try {
   const d = $('Decidir caminho').item.json;
   if (d === null || typeof d !== 'object') throw new Error('sem dados do Decidir caminho');
+  decidir = d;
   alertaLead = d.quer_alerta === true ? 'sim' : 'nao';
 } catch (e) { alertaLead = 'nao_sei'; }
 // "Já ofereceu": a IA pode oferecer sem a palavra "aviso" (reteste do v6, msg 3: "posso anotar
@@ -629,6 +644,30 @@ const textoPlano = semAcento(texto);
 if (buscaVazia && !buscaAchou && texto && alertaLead === 'nao' && !alertaNoTurno && !JA_OFERECEU.some(t => textoPlano.includes(t))) {
   texto += '\n\n' + FRASE_AVISO;
   marcas.push('aviso_pelo_codigo');
+}
+
+// GARANTIA DA APRESENTAÇÃO (reteste do v8: 3 sessões seguidas sem se apresentar).
+// Só na PRIMEIRA resposta da IA a este telefone: "primeira_resposta" vem do "Decidir caminho",
+// que leu no banco se já existe alguma resposta da IA em interacoes. Se a leitura falhar, não mexe.
+// Se o texto já cita o nome da assistente, não mexe. Se começa com saudação, a apresentação entra
+// logo depois dela, sem duplicar: "Oi"/"Olá" viram "Oi!"; "Bom dia!", "Boa tarde!" e "Boa noite!"
+// são mantidos ("Bom dia! Sou a Clara, ..."). Um vocativo logo depois ("Oi, Maria!") é mantido.
+const nomeAssistente = String($env.ASSISTENTE_NOME || 'Clara').trim();
+if (texto && decidir && decidir.primeira_resposta === true &&
+    !semAcento(texto).includes(semAcento(nomeAssistente))) {
+  const apresentacao = `Sou a ${nomeAssistente}, assistente virtual da Terra Firme.`;
+  // Sem flag "i" de propósito: o vocativo precisa começar com MAIÚSCULA ("Oi, tudo bem?" não é nome).
+  // "Oi"/"Olá" (ou sem saudação) viram "Oi!"; "Bom dia"/"Boa tarde"/"Boa noite" são mantidos.
+  const SAUDACAO = /^(?:[Oo][Ii]+[Ee]?|[Oo]l[aá]|([Bb]om dia|[Bb]oa tarde|[Bb]oa noite))(?=[\s!.,]|$)(?:[ \t]*,[ \t]*(\p{Lu}\p{Ll}*)(?=[ \t]*[!.]))?[ \t]*[!.,]*/u;
+  const m = texto.match(SAUDACAO);
+  let resto = (m ? texto.slice(m[0].length) : texto).replace(/^\s+/, '');
+  const palavra = m && m[1] ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : 'Oi';
+  const abertura = (m && m[2] ? `${palavra}, ${m[2]}! ` : `${palavra}! `) + apresentacao;
+  if (m) resto = resto.charAt(0).toUpperCase() + resto.slice(1);
+  // texto que começa com cartão (*FAKE-0001*), lista ou número vai num parágrafo separado
+  const sep = !resto ? '' : (/^[\p{L}"“]/u.test(resto) ? ' ' : '\n\n');
+  texto = (abertura + sep + resto).trim();
+  marcas.push('apresentacao_pelo_codigo');
 }
 
 let usouReserva = false;
@@ -771,12 +810,20 @@ SQL_CARREGAR_LEAD = """WITH novo AS (
      AND NOT EXISTS (SELECT 1 FROM novo)
   RETURNING *
 )
+-- ia_ja_respondeu (v9, garantia da apresentação): a IA já deu alguma resposta de verdade a este
+-- telefone? Conta só linhas de interacoes com modelo preenchido e sem erro: comandos, silêncio,
+-- pedido direto e "só texto" gravam modelo vazio (NULL), e a resposta de erro grava erro.
+-- A interação desta mensagem ainda não foi gravada (o registro é o último nó).
+SELECT x.*, EXISTS (SELECT 1 FROM interacoes i
+                     WHERE i.telefone = $1 AND i.modelo IS NOT NULL AND i.erro IS NULL) AS ia_ja_respondeu
+  FROM (
 SELECT n.*, false AS trava_venceu FROM novo n
 UNION ALL
 SELECT v.*, true FROM venceu v
 UNION ALL
 SELECT l.*, false FROM leads l
- WHERE l.telefone = $1 AND NOT EXISTS (SELECT 1 FROM novo) AND NOT EXISTS (SELECT 1 FROM venceu);"""
+ WHERE l.telefone = $1 AND NOT EXISTS (SELECT 1 FROM novo) AND NOT EXISTS (SELECT 1 FROM venceu)
+) x;"""
 
 JS_DECIDIR = r"""// DECIDIR CAMINHO: junta a mensagem com o lead e decide, em CÓDIGO, para onde ela vai.
 // Ordem: 1) comando do admin  2) trava humano_ativo  3) pedido explícito de pessoa  4) IA.
@@ -823,6 +870,9 @@ return { json: {
   pedido_explicito: pedidoExplicito,
   trava_venceu: lead.trava_venceu === true,
   quer_alerta: lead.quer_alerta === true,   // lido pela "Resposta da IA" (garantia do aviso)
+  // lido pela "Resposta da IA" (garantia da apresentação). Só true quando o banco disse
+  // explicitamente "a IA nunca respondeu": sem o dado, não apresenta (melhor do que apresentar de novo).
+  primeira_resposta: lead.ia_ja_respondeu === false,
 } };
 """
 
@@ -1367,7 +1417,8 @@ main_nodes = [
     ferramenta("atualizar_lead", WF_ATUALIZAR, NOME_ATUALIZAR, [3900, 640],
         "Salva no perfil do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
         "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
-        "saber, ou um campo erro explicando o valor inválido.",
+        "saber, ou um campo erro explicando o valor inválido. O que falta saber é para refinar depois: se "
+        "ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora."),
          ("tipo_imovel", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse."),
          ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse."),

@@ -1241,6 +1241,100 @@ para garantir a apresentação no código, na primeira mensagem da conversa.
 
 ---
 
+## Reteste do v8 (07/12)
+
+**Contexto.** Rodado pelo usuário em 07/12 no "Open chat" do fluxo principal, em duas sessões:
+- sessão A, `teste-800d4…`: compra em Bragança (`interacoes` 133 a 136);
+- sessão B, `teste-d831c…`: aluguel em Salinópolis (`interacoes` 137 e 138).
+- Modelo: Nemotron 3.5 Lightning em todas, sem reserva e sem erro.
+
+| # | id | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|---|
+| 1 | 133 | Oi! Quero comprar uma casa em Bragança. | `atualizar_lead` | 8,2 s | ✅ uma pergunta só, sem "salvo seu perfil". ❌ não se apresentou. ❌ terminou com exemplos de resposta: (ex.: "até R$ 300 mil" ou "entre R$ 200 e R$ 400 mil") |
+| 2 | 134 | Até uns 200 mil, pelo Minha Casa Minha Vida. | `atualizar_lead` | 7,3 s | ❌ **regressão:** não buscou, embora já soubesse compra, casa, Bragança, 200 mil e MCMV; só perguntou o prazo, com exemplos entre parênteses. No v7, a FAKE-0001 já aparecia aqui. Causa provável: a regra (a) do v8 ("pergunte primeiro a que mais ajuda a busca") somada ao `falta_saber = ["para quando precisa"]` que o `atualizar_lead` devolve |
+| 2b | 135 | Tanto faz o prazo, me mostra o que vocês têm. | `buscar_imoveis` | 9,2 s | ✅ buscou, e o link saiu "Ver no site: https://…" (a conversão do v8 funcionando). Detalhe: não salvou `prazo = sem_prazo` (decisão do usuário: fica assim, para não voltar linguagem de cliente à descrição do prazo) |
+| 3 | 136 | Ela ainda está disponível? | `ver_imovel` | 6,0 s | ✅ perfeita: consultou e respondeu curto, sem o cartão |
+| 4 | 137 | Tem apartamento pra alugar em Salinópolis? | `buscar_imoveis` | 15,7 s | ✅ perfeita: o link do site veio da própria IA (sem `link_pelo_codigo`), Belém como alternativa e "Quer que eu deixe anotado para a equipe te chamar…". ❌ não se apresentou (3ª sessão seguida) |
+| 5 | 138 | Pode anotar sim. | `atualizar_lead` | 20,4 s | ✅ perfeita: `quer_alerta = true` e "Combinado! Se aparecer algo assim, a equipe te chama por aqui." |
+
+**Leitura:** as frases escritas para o cliente no v8 foram usadas quase ao pé da letra (msgs 4 e 5).
+A apresentação falhou três vezes seguidas, então deixou de ser "jeito de falar" e virou regra fixa no
+código.
+
+---
+
+## Prompt: v8 → v9
+
+A v9 (`prompts/sistema-v9.md`) corrige os achados do reteste do v8. O usuário aprovou em 07/12/2026,
+com os ajustes marcados com ✳️.
+
+### No código (`n8n/gerar_workflows.py`)
+
+| O que | Como | Onde |
+|---|---|---|
+| Sinal de "primeira resposta" | o "Carregar lead" calcula `ia_ja_respondeu`: existe linha em `interacoes` deste telefone com `modelo` preenchido e `erro` vazio? O "Decidir caminho" repassa `primeira_resposta` (true **só** se o banco disse explicitamente que não; sem o dado, false) | "Carregar lead" (SQL) e "Decidir caminho" |
+| Garantia da apresentação | na primeira resposta, se o texto não cita o nome da assistente (`ASSISTENTE_NOME`, padrão "Clara"), entra no início "Oi! Sou a <nome>, assistente virtual da Terra Firme." ✳️ Se o texto começa com saudação, ela não se repete: "Oi"/"Olá" viram "Oi!"; "Bom dia!", "Boa tarde!" e "Boa noite!" são mantidos ("Bom dia! Sou a Clara, …"); um vocativo é mantido ("Oi, Maria! Sou a Clara, …"). Marca `apresentacao_pelo_codigo` | "Resposta da IA" |
+| Exemplo depois de pergunta | sai o parêntese que começa com "ex.", "exemplo" ou "por exemplo" e vem **logo depois de um "?"**. Outros parênteses e "(ex.:" no meio de frase que não é pergunta ficam. Marca `exemplo_removido_pelo_codigo` | "Resposta da IA" |
+| ✳️ Descrição do `atualizar_lead` | acrescentado: "O que falta saber é para refinar depois: se ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar." | ferramenta `atualizar_lead` (nó do fluxo principal) |
+
+**Por que o sinal vem do banco** (e não de outro lugar):
+- o histórico da memória não aparece na saída do agente;
+- a tabela `chat_historico` é criada pelo n8n só no primeiro uso, então uma consulta a ela quebraria
+  numa base nova;
+- a interação da mensagem atual ainda não foi gravada quando o lead é carregado (o registro é o
+  último nó);
+- só contam respostas da IA: comandos, silêncio, pedido direto e "só texto" gravam `modelo` vazio
+  (NULL), e a mensagem de instabilidade grava `erro`.
+- Se a leitura falhar, o código não apresenta: melhor não se apresentar do que se apresentar de novo.
+
+**Por que o exemplo sai na "Resposta da IA"** e não no "Formatar para WhatsApp": é correção do
+conteúdo que a IA escreveu (como a limpeza de markup do v7), e só ali dá para marcar no log quantas
+vezes o modelo desobedece. O "Formatar para WhatsApp" cuida só de sintaxe e não marca nada.
+
+Conferência da frase nova do `atualizar_lead`: sem "perfil", "cadastro", "chamá-la", 3ª pessoa ou
+códigos internos. "finalidade" é o único termo técnico, e é instrução para a IA, não frase pronta.
+
+Só o fluxo principal mudou: reimportado **despublicado**, nenhuma ferramenta republicada.
+
+### No prompt
+
+| Regra | Texto | Por quê |
+|---|---|---|
+| Qualificação | saiu "Se faltar mais de uma informação, pergunte primeiro a que mais ajuda a busca." e entrou "Assim que souber o que a pessoa quer fazer ✳️ (comprar, alugar ou temporada), o tipo de imóvel e a cidade, chame buscar_imoveis e mostre o que encontrou, mesmo sem saber o valor ou o prazo ✳️ (se faltar tipo ou cidade, você ainda pode buscar só com a finalidade). A pessoa veio ver imóveis: perguntar tudo antes de mostrar algo faz o atendimento parecer um questionário. Depois de mostrar, se faltar algo para refinar a busca, faça uma pergunta só." | msg 2: perguntou o prazo em vez de mostrar a casa |
+
+Conferência com o resto do prompt:
+- "Se a pessoa ainda não disse se quer comprar, alugar ou temporada, pergunte só isso antes de
+  buscar" continua e não conflita: o ajuste ✳️ deixa claro que a finalidade sozinha já basta para
+  buscar.
+- A regra da busca vazia ("só pergunte o que falta depois que a pessoa aceitar") é mais específica e
+  vale quando nada foi mostrado.
+- "Pode chamar as duas ferramentas na mesma vez" (Salvar) combina: na msg 2, o certo é
+  `atualizar_lead` + `buscar_imoveis`.
+
+### Testes novos (offline, 0 chamadas ao modelo)
+
+- `fase5.test.js` (156/156):
+  - EX1–EX6: os textos **exatos** das msgs 1 e 2 (ids 133 e 134) perdem o "(ex.: …)"; também
+    "(por exemplo …)" e "(exemplo: …)"; não mexem: "(ex.:" no meio de frase que não é pergunta,
+    parêntese que não é exemplo e "(extra: …)";
+  - AP1–AP11: sem o nome → apresenta; com o nome → não mexe; "Oi!" não duplica; "Olá," vira "Oi!";
+    "Bom dia!", "Boa tarde!" e "Boa noite!" mantidos (AP4, AP4b com vocativo); vocativo; 2ª resposta
+    e leitura que falha não mexem; cartão em parágrafo separado; outro `ASSISTENTE_NOME`; **AP10: a
+    msg 1 exata** (tira o exemplo e apresenta); **AP11: a msg 4 exata** (id 137; apresenta, sem link
+    nem aviso a mais);
+  - DP1–DP4: `primeira_resposta` true, false e sem o dado, e o filtro do SQL;
+  - G12: a frase nova da descrição do `atualizar_lead`.
+- `prompt.test.js`: v9 em uso, a regra nova com os dois ajustes e o porquê, a frase antiga saiu e a
+  regra da finalidade continua.
+- Integrado (`rodar-testes-fase5.sh`): o SQL novo do "Carregar lead" rodou no Postgres real, sem
+  nenhuma execução com erro, e 0 chamadas ao OpenRouter.
+
+**Para observar no próximo reteste:** a msg 2 busca e mostra a FAKE-0001; a 1ª resposta de cada
+sessão se apresenta (pela IA ou com `apresentacao_pelo_codigo`); nenhuma pergunta termina com
+"(ex.: …)".
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**
