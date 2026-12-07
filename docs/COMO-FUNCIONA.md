@@ -1335,6 +1335,101 @@ sessão se apresenta (pela IA ou com `apresentacao_pelo_codigo`); nenhuma pergun
 
 ---
 
+## Reteste do v9 (07/12)
+
+**Contexto.** Rodado pelo usuário em 07/12 no "Open chat" do fluxo principal, em duas sessões:
+- sessão A, `teste-82c13…`: compra em Bragança (`interacoes` 159 a 161);
+- sessão B, `teste-43ef3…`: aluguel em Salinópolis (`interacoes` 162 e 163).
+- Modelo: Nemotron 3.5 Lightning em todas, sem reserva e sem erro registrado.
+
+| # | id | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|---|
+| 1 | 159 | Oi! Quero comprar uma casa em Bragança. | `buscar_imoveis`, `atualizar_lead`, `apresentacao_pelo_codigo` | 17,5 s | ✅ **buscou já na 1ª mensagem** e mostrou a FAKE-0001. ✅ se apresentou (pela garantia, mantendo o "Oi!"). ❌ cartão **sem link**. ⚠️ palavra quebrada: "Showo que temos". ⚠️ "Aceita financiamento e está elegível ao Minha Casa Minha Vida" (o MCMV dito duas vezes) |
+| 2 | 160 | Até uns 200 mil, pelo Minha Casa Minha Vida. | `atualizar_lead` ×2, `buscar_imoveis` | 14,5 s | ⚠️ a 1ª chamada do `atualizar_lead` foi recusada pelo n8n antes de chegar à ferramenta: "Received tool input did not match expected schema: Required -> valor_min, Required -> imovel_interesse". O modelo repetiu a chamada completa (15,7 s, ~25 mil tokens). ⚠️ na 2ª, salvou `prazo = sem_prazo` sem a pessoa ter dito. ⚠️ repetiu o cartão já mostrado (agora com link) |
+| 3 | 161 | Ela ainda está disponível? | `ver_imovel` | 5,6 s | ✅ perfeita |
+| 4 | 162 | Tem apartamento pra alugar em Salinópolis? | `buscar_imoveis`, `apresentacao_pelo_codigo` | 17,1 s | ✅ perfeita. A apresentação veio da garantia: a saída do agente começava em "No momento…" |
+| 5 | 163 | Pode anotar sim. | `atualizar_lead` | 13,3 s | ✅ perfeita |
+
+**Objetivos do v9 atingidos:** apresentação nas duas sessões, busca já na msg 1, nenhum "(ex.: …)",
+e disponibilidade, busca vazia e aceite do aviso perfeitos.
+
+**Decisão do usuário:** chega de mudanças no prompt por enquanto (retorno decrescente). Os achados
+viram duas garantias de **código**, sem v10 de prompt. O resto foi registrado no `ROADMAP.md`:
+- "Showo" (palavra quebrada) e o cartão repetido: avaliar na troca de modelo da fase 7;
+- MCMV repetido e prazo chutado: baixa prioridade.
+
+---
+
+## Pós-v9: ferramentas tolerantes e link do imóvel garantido (07/12)
+
+Só código: o prompt continua o `sistema-v9.md`.
+
+### 1. Campos opcionais nas ferramentas (`$fromAI` com valor padrão)
+
+**O problema.** Todo campo de `$fromAI('nome', descrição, tipo)` entra como **obrigatório** no
+esquema que o modelo recebe. Se o modelo omite um campo, o n8n recusa a chamada antes de ela chegar à
+sub-workflow ("Required -> valor_min"), e o modelo tem de refazer tudo: mais tempo e mais tokens da
+cota grátis.
+
+**Como o n8n 2.49.8 faz** (conferido no código do container, `n8n-workflow/dist/cjs`):
+- `from-ai-parse-utils.js`: o 4º parâmetro do `$fromAI` é lido como valor padrão
+  (`parseDefaultValue`: `''` para texto, número para `number`, `true`/`false` para `boolean`) e vira
+  `.default(valor)` no esquema zod. Campo com `.default` é **opcional** para o modelo;
+- `workflow-data-proxy.js`: na execução, `$fromAI` devolve o valor do modelo `?? defaultValue`;
+- conferência com o parser do próprio n8n: a chamada exata da msg 2 (sem `valor_min` e sem
+  `imovel_interesse`) passou a ser aceita, com `valor_min = 0` e `imovel_interesse = ""`.
+
+| Ferramenta | Campos opcionais (padrão) | Obrigatórios |
+|---|---|---|
+| `buscar_imoveis` | `finalidade`, `tipo`, `cidade`, `financiamento` (`""`); `preco_max`, `quartos_min` (`0`) | nenhum |
+| `atualizar_lead` | `finalidade`, `tipo_imovel`, `regiao`, `financiamento`, `prazo`, `imovel_interesse` (`""`); `valor_min`, `valor_max` (`0`); `quer_alerta` (`false`) | nenhum (o `telefone` é fixo, preenchido pelo fluxo) |
+| `ver_imovel` | | `codigo` |
+| `pedir_humano` | | `motivo`, `resumo` |
+
+Os padrões são exatamente o "vazio" que as descrições já pediam ("Vazio se não disse", "0 se não
+disse", "Senão false"). Por isso as sub-workflows recebem o mesmo que antes e não mudaram (nenhuma
+republicada). Limite: um `null` explícito do modelo ainda é recusado (o esquema é `string`/`number`);
+só a **omissão** passou a ser tolerada.
+
+No gerador, `ferramenta()` aceita `(nome, tipo, descrição)` = obrigatório ou
+`(nome, tipo, descrição, padrão)` = opcional.
+
+### 2. Garantia do link do imóvel ("Resposta da IA")
+
+- **Quais imóveis:** os que vieram de `buscar_imoveis` (`resultados[].url`) ou `ver_imovel`
+  (`imovel.url`) **neste turno**, sem erro.
+- **Quando age:** o texto cita o código e não contém a url dele. O código é comparado com o hífen
+  normalizado, porque na msg 1 o modelo escreveu "FAKE‑0001" com o hífen U+2011.
+- **Onde entra (a escolha):** o "bloco do imóvel" é o **parágrafo** (trecho entre linhas vazias) que
+  cita o código **e traz um preço ("R$")**, que é o formato do cartão.
+  - Cartão de um imóvel só → "Ver no site: <url>" numa linha nova no fim do cartão (o mesmo formato
+    que o próprio modelo usou na msg 2).
+  - Parágrafo com preço que cita **mais de um** desses imóveis (ex.: lista numa linha por imóvel) →
+    não dá para saber com segurança onde termina cada um → no **fim da mensagem**, com o código:
+    "Ver no site (FAKE-0001): <url>".
+  - Código citado **sem preço** ("Sim, a FAKE-0001 continua disponível!", "Quer visitar a
+    FAKE-0001?") é menção a um imóvel já mostrado, não cartão → **não mexe**. Sem essa regra, a
+    resposta de disponibilidade (perfeita nos retestes do v8 e do v9) ganharia um link que o prompt
+    pede para não repetir.
+- Marca `link_imovel_pelo_codigo`. Vem antes da garantia do link do site e do aviso (essas só agem
+  na busca vazia, quando não há imóvel).
+
+### Testes novos (offline, 0 chamadas ao modelo)
+
+- `fase5.test.js` (187/187):
+  - CF: cada campo de cada ferramenta, conferido pelo texto (o que o n8n lê) e executando a expressão
+    com o campo omitido: os 15 opcionais devolvem o padrão certo, com o tipo certo; `codigo`,
+    `motivo` e `resumo` continuam sem padrão; nenhum campo da IA ficou de fora da conferência;
+  - LI1–LI9: **LI1 é o texto exato da msg 1** (id 159, com "FAKE‑0001" em U+2011) e ganha "Ver no
+    site: <url>" na última linha do cartão; cartão que já tem a url; cartão do `ver_imovel`; menção
+    sem preço (não mexe); dois cartões em parágrafos separados; dois imóveis no mesmo parágrafo (fim
+    da mensagem, com o código); código que não veio de ferramenta neste turno; busca com erro; imóvel
+    da busca que não foi citado.
+- Conferência extra no container (sem modelo): o esquema montado pelo parser do n8n 2.49.8 aceita
+  `{}` no `buscar_imoveis` e no `atualizar_lead` e recusa no `ver_imovel` e no `pedir_humano`.
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**

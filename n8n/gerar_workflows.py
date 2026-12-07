@@ -462,12 +462,24 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
     """Ferramenta da IA = sub-workflow. A IA preenche cada campo via $fromAI();
     o código da sub-workflow valida e filtra.
     fixos: campos preenchidos pelo FLUXO, nunca pela IA (ex.: o telefone do lead).
-    A IA nem vê esses campos: o esquema da ferramenta só tem os $fromAI()."""
-    valores = {n: "={{ $fromAI('%s', `%s`, '%s') }}" % (n, d, t) for n, t, d in campos}
+    A IA nem vê esses campos: o esquema da ferramenta só tem os $fromAI().
+    campos: (nome, tipo, descrição) = OBRIGATÓRIO; (nome, tipo, descrição, padrão) = OPCIONAL.
+    O 4º parâmetro do $fromAI (n8n 2.49.8, n8n-workflow/from-ai-parse-utils.js) vira
+    .default(padrão) no esquema zod que o modelo recebe: o campo deixa de ser "Required" e,
+    se o modelo omitir, o n8n usa o padrão (workflow-data-proxy: valor ?? defaultValue).
+    Reteste do v9, msg 2: "Required -> valor_min, Required -> imovel_interesse" fez o modelo
+    repetir a chamada inteira (15,7 s)."""
+    def padrao(t, v):  # texto do 4º parâmetro, já no formato que o n8n lê
+        if t == "string": return "''" if v == "" else "'%s'" % v
+        if t == "boolean": return "true" if v else "false"
+        return repr(v)
+    valores = {c[0]: ("={{ $fromAI('%s', `%s`, '%s', %s) }}" % (c[0], c[2], c[1], padrao(c[1], c[3]))
+                      if len(c) == 4 else "={{ $fromAI('%s', `%s`, '%s') }}" % (c[0], c[2], c[1]))
+               for c in campos}
     valores.update({n: expr for n, expr in fixos})
     schema = [{"id": n, "displayName": n, "required": False, "defaultMatch": False, "display": True,
                "canBeUsedToMatch": True, "type": t, "removed": False}
-              for n, t in [(n, t) for n, t, _ in campos] + [(n, "string") for n, _ in fixos]]
+              for n, t in [(c[0], c[1]) for c in campos] + [(n, "string") for n, _ in fixos]]
     return node(name, "@n8n/n8n-nodes-langchain.toolWorkflow", 2.2, pos, {
         "description": descricao,
         "source": "database",
@@ -617,6 +629,46 @@ for (const p of passos) {
     if (q === true || semAcento(q) === 'true') alertaNoTurno = true;
   }
 }
+// GARANTIA DO LINK DO IMÓVEL (reteste do v9, msg 1: cartão da FAKE-0001 sem o link).
+// Imóveis que vieram de buscar_imoveis ou ver_imovel NESTE turno, com a url de cada um.
+// "Cartão" = parágrafo (bloco entre linhas vazias) que cita o código E traz um preço ("R$").
+//  - cartão de UM imóvel só, sem a url dele -> "Ver no site: <url>" na última linha do cartão;
+//  - parágrafo com preço que cita mais de um desses imóveis (ex.: lista numa linha por imóvel):
+//    não dá para saber com segurança onde termina cada um -> no fim da mensagem, com o código;
+//  - código citado SEM preço (ex.: "Sim, a FAKE-0001 continua disponível!", "Quer visitar a
+//    FAKE-0001?") é menção a um imóvel já mostrado, não cartão: não mexe (o prompt pede para não
+//    mandar o cartão de novo).
+// Códigos comparados com hífen normalizado: o modelo escreveu "FAKE‑0001" com U+2011.
+const hifen = s => String(s ?? '').replace(/[‐-―−﹣－]/g, '-').toUpperCase();
+const urlDe = {};
+for (const p of passos) {
+  const r = lerObs(p.observation);
+  if (!r || r.erro) continue;
+  const lista = p.action?.tool === 'buscar_imoveis' ? (Array.isArray(r.resultados) ? r.resultados : [])
+    : p.action?.tool === 'ver_imovel' && r.imovel ? [r.imovel] : [];
+  for (const i of lista) if (i && i.codigo && typeof i.url === 'string' && i.url) urlDe[hifen(i.codigo)] = i.url;
+}
+const semUrl = Object.keys(urlDe).filter(c => !texto.includes(urlDe[c]));
+if (texto && semUrl.length) {
+  const paras = texto.split(/\n[ \t]*\n/);
+  const temCodigo = (par, c) => hifen(par).includes(c);
+  const fim = [];
+  let mexeu = false;
+  for (const c of semUrl) {
+    const cartoes = paras.map((par, k) => k).filter(k => temCodigo(paras[k], c) && paras[k].includes('R$'));
+    if (!cartoes.length) continue;                                   // só menção: não mexe
+    const k = cartoes[0];
+    const outros = Object.keys(urlDe).filter(o => o !== c && temCodigo(paras[k], o));
+    if (outros.length) { fim.push(`Ver no site (${c}): ${urlDe[c]}`); mexeu = true; continue; }
+    paras[k] = paras[k].replace(/\s+$/, '') + '\nVer no site: ' + urlDe[c];
+    mexeu = true;
+  }
+  if (mexeu) {
+    texto = paras.join('\n\n') + (fim.length ? '\n\n' + fim.join('\n') : '');
+    marcas.push('link_imovel_pelo_codigo');
+  }
+}
+
 // GARANTIA DO LINK (reteste do v7, msg 4: busca vazia respondida sem o link do site).
 // Mesmo critério de "busca vazia" da garantia do aviso. Vem ANTES do aviso, para a oferta
 // do aviso continuar sendo a última frase (é ela que pede resposta).
@@ -1404,12 +1456,12 @@ main_nodes = [
         "imóvel. Preencha só o que a pessoa já disse; deixe vazio o que não sabe. Devolve até 5 imóveis "
         "resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido. "
         "Se não achar nada, devolve em alternativas só opções que existem no catálogo (cidade, tipo, quantidade).",
-        [("finalidade", "string", "compra, aluguel ou temporada. Vazio se a pessoa ainda não disse."),
-         ("tipo", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse."),
-         ("cidade", "string", "Uma de: Belém, Bragança, Capanema, Castanhal, Salinópolis. Vazio se não disse."),
-         ("preco_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000). 0 se não disse."),
-         ("quartos_min", "number", "Mínimo de quartos. 0 se não disse."),
-         ("financiamento", "string", "mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.")]),
+        [("finalidade", "string", "compra, aluguel ou temporada. Vazio se a pessoa ainda não disse.", ""),
+         ("tipo", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
+         ("cidade", "string", "Uma de: Belém, Bragança, Capanema, Castanhal, Salinópolis. Vazio se não disse.", ""),
+         ("preco_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000). 0 se não disse.", 0),
+         ("quartos_min", "number", "Mínimo de quartos. 0 se não disse.", 0),
+         ("financiamento", "string", "mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.", "")]),
     ferramenta("ver_imovel", WF_VER, "TF | tool ver_imovel (FAKE)", [3760, 640],
         "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, "
         "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado ou perguntar se ele ainda está disponível.",
@@ -1419,15 +1471,15 @@ main_nodes = [
         "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
         "saber, ou um campo erro explicando o valor inválido. O que falta saber é para refinar depois: se "
         "ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.",
-        [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora."),
-         ("tipo_imovel", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse."),
-         ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse."),
-         ("valor_min", "number", "Valor mínimo em reais, número inteiro. 0 se não disse."),
-         ("valor_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000; 2 mil por mês = 2000). 0 se não disse."),
-         ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse."),
-         ("prazo", "string", "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo. Vazio se não disse."),
-         ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum."),
-         ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar anotado para a equipe chamar quando surgir algo. Senão false.")],
+        [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora.", ""),
+         ("tipo_imovel", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
+         ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse.", ""),
+         ("valor_min", "number", "Valor mínimo em reais, número inteiro. 0 se não disse.", 0),
+         ("valor_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000; 2 mil por mês = 2000). 0 se não disse.", 0),
+         ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse.", ""),
+         ("prazo", "string", "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo. Vazio se não disse.", ""),
+         ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum.", ""),
+         ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar anotado para a equipe chamar quando surgir algo. Senão false.", False)],
         fixos=[("telefone", "={{ $json.telefone }}")]),
     ferramenta("pedir_humano", WF_PEDIR, NOME_PEDIR, [4040, 640],
         "Passa o atendimento para um corretor humano: avisa a equipe e deixa a IA em silêncio com este "

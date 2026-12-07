@@ -1,7 +1,7 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 07/12/2026. **Fase 5 fechada**, **reteste do v8 feito** e **prompt v9 aplicado** (falta o reteste no chat). Progresso: 62%.
+> Última atualização: 07/12/2026. **Fase 5 fechada**, **reteste do v9 aprovado** e garantias pós-v9 no código (ferramentas tolerantes e link do imóvel). Sem mudanças de prompt por enquanto. Progresso: 62%.
 
 ## Próximo passo
 
@@ -9,18 +9,12 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Reteste do v9 no chat** (tarefa do usuário, gasta requisições): repetir as mensagens do reteste
-   do v8, em duas sessões (`docs/COMO-FUNCIONA.md`, "Reteste do v8 (07/12)"), e conferir:
-   - a 1ª resposta de cada sessão se apresenta (pela IA ou com `apresentacao_pelo_codigo` no log),
-     sem "Oi! … Oi!";
-   - "Até uns 200 mil, pelo Minha Casa Minha Vida." já busca e mostra a FAKE-0001 (`atualizar_lead`
-     + `buscar_imoveis`), com no máximo uma pergunta depois;
-   - nenhuma pergunta termina com "(ex.: …)" (ou `exemplo_removido_pelo_codigo` no log);
-   - o que já estava bom no v8 continua: `ver_imovel` na disponibilidade, link e oferta do aviso na
-     busca vazia, "Combinado!…" no aceite.
-3. **Depois, a fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a
-   troca do catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`. O novo catálogo precisa
-   manter `preco` e `finalidade`, porque o `preco_formatado` sai deles.
+2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a troca do
+   catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`. O novo catálogo precisa manter
+   `codigo`, `url`, `preco` e `finalidade`: o `preco_formatado` sai de `preco` e `finalidade`, e a
+   garantia do link do imóvel usa `codigo` e `url`.
+3. **Prompt congelado no v9** (decisão de 07/12): os achados que sobraram estão no `ROADMAP.md`, para
+   avaliar na troca de modelo da fase 7 ou em baixa prioridade.
 
 ## Onde estamos
 
@@ -36,9 +30,11 @@
   - limpeza de restos de markup (`limpeza_pelo_codigo`);
   - link em Markdown `[texto](url)` convertido para "texto: url" no "Formatar para WhatsApp";
   - apresentação na primeira resposta da IA (`apresentacao_pelo_codigo`);
+  - link do imóvel no cartão (`link_imovel_pelo_codigo`);
+  - campos não essenciais das ferramentas opcionais (padrão no 4º parâmetro do `$fromAI`);
   - "(ex.: …)" depois de pergunta removido (`exemplo_removido_pelo_codigo`);
   - descrição do `prazo` só com códigos internos.
-  Ver `docs/COMO-FUNCIONA.md`, de "Prompt: v5 → v6" até "Prompt: v8 → v9".
+  Ver `docs/COMO-FUNCIONA.md`, de "Prompt: v5 → v6" até "Pós-v9".
 - **Modelos** (desde 02/12):
   - principal: Nemotron 3.5 Lightning com raciocínio `low` (de 5 a 22 s por resposta no reteste);
   - reserva: Gemma, sem a opção de raciocínio;

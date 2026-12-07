@@ -491,6 +491,47 @@ const casosV9 = [
 ];
 for (const [caso, desc, fn, ok] of casosV9) { const r = fn(); checa('v9', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
 
+// ------------------------------------------------------------ pós-v9: garantia do link do imóvel
+// Texto EXATO da msg 1 do reteste do v9 (interacoes.id 159, sessão teste-82c13…): cartão sem link,
+// código com o hífen U+2011 ("FAKE‑0001") e espaços no fim das linhas.
+const MSG1_V9 = 'Oi! Sou a Clara, assistente virtual da Terra Firme. Showo que temos uma casa em Bragança que pode ser do seu interesse:\n\n*FAKE‑0001* – Casa de 3 quartos com quintal, localizada no Centro de Bragança.  \nPreço: *R$ 185.000*  \nÁrea útil: 90 m²  \nAceita financiamento e está elegível ao Minha Casa Minha Vida.\n\nQuer continuar vendo mais opções ou tem alguma faixa de valor em mente?';
+const URL1 = SITE + '/imoveis/FAKE-0001', URL2 = SITE + '/imoveis/FAKE-0002';
+const BUSCA_1 = JSON.stringify([{ total_encontrado: 1, resultados: [{ codigo: 'FAKE-0001', preco_formatado: 'R$ 185.000', url: URL1 }], mensagem: null }]);
+const BUSCA_2 = JSON.stringify([{ total_encontrado: 2, resultados: [{ codigo: 'FAKE-0001', url: URL1 }, { codigo: 'FAKE-0002', url: URL2 }], mensagem: null }]);
+const VER_1 = JSON.stringify([{ fonte: 'site', imovel: { codigo: 'FAKE-0001', status: 'disponivel', url: URL1 }, aviso: null }]);
+const respLI = (output, passos) => respLink(output, passos, { quer_alerta: false, primeira_resposta: false });
+const casosLI = [
+  ['LI1', 'texto exato da msg 1 (id 159): "Ver no site: <url>" na última linha do cartão',
+    () => respLI(MSG1_V9, [passoIn('buscar_imoveis', BUSCA_1), passoIn('atualizar_lead', '[{"ok":true,"falta_saber":[]}]')]),
+    r => r.output === MSG1_V9.replace('Minha Casa Minha Vida.\n\n', 'Minha Casa Minha Vida.\nVer no site: ' + URL1 + '\n\n') &&
+         r.tools.includes('link_imovel_pelo_codigo')],
+  ['LI2', 'cartão que já tem a url → não mexe',
+    () => respLI('*FAKE-0001* – Casa\nPreço: R$ 185.000\nVer no site: ' + URL1, [passoIn('buscar_imoveis', BUSCA_1)]),
+    r => r.output === '*FAKE-0001* – Casa\nPreço: R$ 185.000\nVer no site: ' + URL1 && !r.tools.includes('link_imovel_pelo_codigo')],
+  ['LI3', 'cartão vindo de ver_imovel sem a url → acrescenta',
+    () => respLI('*FAKE-0001* – Casa no Centro\nPreço: R$ 185.000\n\nQuer visitar?', [passoIn('ver_imovel', VER_1)]),
+    r => r.output === '*FAKE-0001* – Casa no Centro\nPreço: R$ 185.000\nVer no site: ' + URL1 + '\n\nQuer visitar?'],
+  ['LI4', 'só menção, sem preço (resposta de disponibilidade) → não mexe',
+    () => respLI('Sim, a *FAKE‑0001* continua disponível!  \n\nQuer que eu chame um corretor?', [passoIn('ver_imovel', VER_1)]),
+    r => r.output === 'Sim, a *FAKE‑0001* continua disponível!  \n\nQuer que eu chame um corretor?' && !r.tools.includes('link_imovel_pelo_codigo')],
+  ['LI5', 'dois cartões em parágrafos separados → cada um ganha o seu link',
+    () => respLI('*FAKE-0001* – Casa\nR$ 185.000\n\n*FAKE-0002* – Apartamento\nR$ 1.500/mês', [passoIn('buscar_imoveis', BUSCA_2)]),
+    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000\nVer no site: ' + URL1 + '\n\n*FAKE-0002* – Apartamento\nR$ 1.500/mês\nVer no site: ' + URL2],
+  ['LI6', 'dois imóveis no MESMO parágrafo (não dá para achar o bloco com segurança) → no fim, com o código',
+    () => respLI('1. *FAKE-0001* – Casa, R$ 185.000\n2. *FAKE-0002* – Apto, R$ 1.500/mês\n\nQual te interessa?', [passoIn('buscar_imoveis', BUSCA_2)]),
+    r => r.output === '1. *FAKE-0001* – Casa, R$ 185.000\n2. *FAKE-0002* – Apto, R$ 1.500/mês\n\nQual te interessa?\n\nVer no site (FAKE-0001): ' + URL1 + '\nVer no site (FAKE-0002): ' + URL2],
+  ['LI7', 'código que NÃO veio de ferramenta neste turno → não mexe',
+    () => respLI('*FAKE-0001* – Casa\nR$ 185.000', [passoIn('atualizar_lead', '[{"ok":true,"falta_saber":[]}]')]),
+    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000'],
+  ['LI8', 'busca com erro → não mexe',
+    () => respLI('*FAKE-0001* – Casa\nR$ 185.000', [passoIn('buscar_imoveis', '[{"erro":"x"}]')]),
+    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000'],
+  ['LI9', 'imóvel que veio da busca mas não foi citado → não mexe',
+    () => respLI('*FAKE-0001* – Casa\nR$ 185.000\nVer no site: ' + URL1, [passoIn('buscar_imoveis', BUSCA_2)]),
+    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000\nVer no site: ' + URL1],
+];
+for (const [caso, desc, fn, ok] of casosLI) { const r = fn(); checa('link imóvel', caso, desc, ok(r), JSON.stringify(r).slice(0, 400)); }
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);
@@ -514,6 +555,39 @@ checa('fluxo', 'G8', 'v7: prazo do atualizar_lead só com códigos internos (sem
   descCampo('atualizar_lead', 'prazo').startsWith('Código interno, nunca mostre ao cliente:') && !/sem pressa|urgente|até 3/.test(descCampo('atualizar_lead', 'prazo')), descCampo('atualizar_lead', 'prazo'));
 checa('fluxo', 'G9', 'v7: descrição do atualizar_lead sem "cadastro"', !/cadastro/i.test(ferr('atualizar_lead').parameters.description));
 checa('fluxo', 'G10', 'v7: ver_imovel também para "ainda está disponível?"', ferr('ver_imovel').parameters.description.includes('ou perguntar se ele ainda está disponível'));
+// Pós-v9: campos opcionais com padrão (4º parâmetro do $fromAI). Reteste do v9, msg 2:
+// "Required -> valor_min, Required -> imovel_interesse" fez o modelo repetir a chamada inteira.
+// null = obrigatório (sem 4º parâmetro). Cada campo é conferido pelo texto (o que o n8n lê para
+// montar o esquema) e executando a expressão com um $fromAI que simula o campo omitido.
+const CAMPOS_ESPERADOS = {
+  buscar_imoveis: { finalidade: '', tipo: '', cidade: '', preco_max: 0, quartos_min: 0, financiamento: '' },
+  atualizar_lead: { finalidade: '', tipo_imovel: '', regiao: '', valor_min: 0, valor_max: 0, financiamento: '',
+                    prazo: '', imovel_interesse: '', quer_alerta: false },
+  ver_imovel: { codigo: null },
+  pedir_humano: { motivo: null, resumo: null },
+};
+const FROMAI = /^=\{\{ \$fromAI\('(\w+)', `[^`]*`, '(string|number|boolean)'(?:, ('[^']*'|-?\d+|true|false))?\) \}\}$/;
+for (const [tool, campos] of Object.entries(CAMPOS_ESPERADOS)) {
+  const valores = ferr(tool).parameters.workflowInputs.value;
+  for (const [campo, esperado] of Object.entries(campos)) {
+    const expr = valores[campo];
+    const m = FROMAI.exec(expr || '');
+    let ok = !!m && m[1] === campo;
+    let omitido;
+    if (ok) {
+      const tipo = m[2];
+      omitido = new Function('$fromAI', 'return ' + expr.slice(4, -3))((k, d, t, padrao) => padrao);
+      ok = esperado === null
+        ? m[3] === undefined && omitido === undefined
+        : m[3] !== undefined && omitido === esperado && typeof omitido === tipo;
+    }
+    checa('ferramentas', `CF ${tool}.${campo}`, esperado === null ? 'obrigatório (sem padrão)' : `opcional, padrão ${JSON.stringify(esperado)}`,
+      ok, `${expr} → ${JSON.stringify(omitido)}`);
+  }
+  // nenhum campo da IA fora da lista (o telefone é fixo, preenchido pelo fluxo)
+  const daIA = Object.entries(valores).filter(([, v]) => String(v).includes('$fromAI')).map(([k]) => k).sort();
+  checa('ferramentas', `CF ${tool}`, 'todos os campos da IA conferidos', JSON.stringify(daIA) === JSON.stringify(Object.keys(campos).sort()), daIA.join());
+}
 checa('fluxo', 'G12', 'v9: atualizar_lead diz que o que falta saber é para depois de buscar', (() => {
   const d = ferr('atualizar_lead').parameters.description;
   return d.includes('O que falta saber é para refinar depois: se ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.') &&
