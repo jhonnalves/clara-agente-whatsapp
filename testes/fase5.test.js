@@ -238,7 +238,8 @@ ri = respIA(DESPEDIDA, [passo('pedir_humano', [], '{"erro":"motivo inválido"}')
 checa('resposta IA', 'RI12', 'pedir_humano com erro: nada acrescentado', ri.output === DESPEDIDA);
 
 // ------------------------------------------------------------ v6: garantia do aviso na busca vazia
-const FRASE_AVISO = 'Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim.';
+// v8: frase reescrita para o cliente (sem "perfil"; quem chama é a equipe, não a Clara).
+const FRASE_AVISO = 'Se quiser, deixo anotado para a equipe te chamar quando aparecer algo assim.';
 const VAZIA = '[{"total_encontrado":0,"resultados":[],"mensagem":"Nenhum imóvel..."}]';
 const ACHOU = '[{"total_encontrado":1,"resultados":[{"codigo":"FAKE-0001"}],"mensagem":null}]';
 const passoIn = (tool, observation, toolInput = {}) => ({ action: { tool, toolInput, log: '', messageLog: msgLog(''), toolCallId: 'x', type: 'tool_call' }, observation });
@@ -286,10 +287,10 @@ const casosAviso = [
     () => respAviso('Instável.', [passoIn('buscar_imoveis', '[{"erro":"finalidade inválida"}]')], { quer_alerta: false }), r => r.output === 'Instável.'],
   ['AV13', 'sem busca no turno → não acrescenta',
     () => respAviso('Oi!', [], { quer_alerta: false }), r => r.output === 'Oi!'],
-  ['AV14', 'rodar a garantia sobre o próprio resultado não duplica (frase já contém "aviso")',
+  ['AV14', 'rodar a garantia sobre o próprio resultado não duplica (v8: frase reconhecida por "anot"/"te chamar")',
     () => { const r1 = respAviso(SEM_AVISO, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false });
             return respAviso(r1.output, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false }); },
-    r => (r.output.match(/te aviso quando aparecer/g) || []).length === 1],
+    r => r.output.split(FRASE_AVISO).length === 2 && !r.tools.includes('aviso_pelo_codigo')],
 ];
 for (const [caso, desc, fn, ok] of casosAviso) { const r = fn(); checa('aviso v6', caso, desc, ok(r), JSON.stringify(r).slice(0, 200)); }
 
@@ -310,6 +311,9 @@ const casosOferta7 = [
   ['AO4', '"te chama": "a gente te chama"', BASE_VAZIA + ' Se surgir, a gente te chama.'],
   ['AO5', '"quando surgir": "Posso guardar seu contato para quando surgir algo?"', BASE_VAZIA + ' Posso guardar seu contato para quando surgir algo?'],
   ['AO6', '"quando aparecer" com acento/maiúsculas: "QUANDO APARECER"', BASE_VAZIA + ' Falo com você QUANDO APARECER.'],
+  // v8: a frase da própria garantia e o exemplo do prompt v8 também contam como oferta (não duplica)
+  ['AO8', 'frase nova da garantia (v8) já no texto → não duplica', BASE_VAZIA + '\n\n' + FRASE_AVISO],
+  ['AO9', 'exemplo do prompt v8: "Quer que eu deixe anotado para a equipe te chamar..."', BASE_VAZIA + ' Quer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?'],
 ];
 for (const [caso, desc, texto] of casosOferta7) {
   const r = respAviso(texto, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false });
@@ -359,6 +363,45 @@ const casosLimpeza = [
 ];
 for (const [caso, desc, fn, ok] of casosLimpeza) { const r = fn(); checa('limpeza v7', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
 
+// ------------------------------------------------------------ v8: garantia do link na busca vazia
+const SITE = 'https://imobiliaria.selucia.workers.dev';
+const FRASE_LINK = 'Você pode ver todas as opções no site: ' + SITE;
+const respLink = (output, intermediateSteps, decidirJson = { quer_alerta: false }, env = { LLM_MODEL: 'm', SITE_URL: SITE }) =>
+  rodar(code(main, 'Resposta da IA'), {
+    $env: env, $json: { output, intermediateSteps },
+    $: nome => (nome === 'Decidir caminho' ? { item: { json: decidirJson } } : { isExecuted: false }) }).json;
+// Texto EXATO da msg 4 do reteste do v7 (interacoes.id 121): sem o link, com espaços no fim das
+// linhas e o hífen U+2011 em "chamá‑la". Já ofereceu o aviso ("anotado").
+const MSG4_V7 = 'Oi! Sou a Clara, assistente virtual da Terra Firme 👋  \n\nNão temos apartamento para alugar em Salinópolis no momento.  \nMas temos um apartamento disponível para alugar em *Belém*.  \n\nSe quiser, posso deixar seu perfil anotado para a equipe chamá‑la quando surgir algo parecido (em Salinópolis ou Belém). Quer deixar?';
+const casosLink = [
+  ['LK1', 'busca vazia sem o link → acrescenta a frase com o SITE_URL',
+    () => respLink('Não temos esse perfil agora. Quer que eu deixe anotado?', [passoIn('buscar_imoveis', VAZIA)]),
+    r => r.output === 'Não temos esse perfil agora. Quer que eu deixe anotado?\n\n' + FRASE_LINK && r.tools.includes('link_pelo_codigo')],
+  ['LK2', 'busca vazia que já tem o link → não mexe',
+    () => respLink(`Não temos agora. Veja no site: ${SITE} . Quer que eu deixe anotado?`, [passoIn('buscar_imoveis', VAZIA)]),
+    r => r.output === `Não temos agora. Veja no site: ${SITE} . Quer que eu deixe anotado?` && !r.tools.includes('link_pelo_codigo')],
+  ['LK3', 'busca achou algo → não mexe',
+    () => respLink('Tenho a FAKE-0001.', [passoIn('buscar_imoveis', ACHOU)]),
+    r => r.output === 'Tenho a FAKE-0001.' && !r.tools.includes('link_pelo_codigo')],
+  ['LK4', 'texto EXATO da msg 4 do reteste do v7 → acrescenta o link e NÃO duplica o aviso',
+    () => respLink(MSG4_V7, [passoIn('buscar_imoveis', VAZIA)]),
+    r => r.output === MSG4_V7 + '\n\n' + FRASE_LINK && r.tools.includes('link_pelo_codigo') && !r.tools.includes('aviso_pelo_codigo')],
+  ['LK5', 'falta o link E o aviso → link antes, aviso depois (aviso fica por último)',
+    () => respLink('Não temos esse perfil agora.', [passoIn('buscar_imoveis', VAZIA)]),
+    r => r.output === 'Não temos esse perfil agora.\n\n' + FRASE_LINK + '\n\n' + FRASE_AVISO &&
+         r.tools.indexOf('link_pelo_codigo') < r.tools.indexOf('aviso_pelo_codigo')],
+  ['LK6', 'SITE_URL com barra no fim: aceita o link sem a barra e não duplica',
+    () => respLink(`Veja no site: ${SITE} — quer que eu deixe anotado?`, [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false }, { LLM_MODEL: 'm', SITE_URL: SITE + '/' }),
+    r => !r.tools.includes('link_pelo_codigo')],
+  ['LK7', 'SITE_URL vazio: não inventa link',
+    () => respLink('Não temos agora. Quer que eu deixe anotado?', [passoIn('buscar_imoveis', VAZIA)], { quer_alerta: false }, { LLM_MODEL: 'm', SITE_URL: '' }),
+    r => r.output === 'Não temos agora. Quer que eu deixe anotado?' && !r.tools.includes('link_pelo_codigo')],
+  ['LK8', 'busca com erro (não é vazia) → não mexe',
+    () => respLink('Instável.', [passoIn('buscar_imoveis', '[{"erro":"finalidade inválida"}]')]),
+    r => r.output === 'Instável.'],
+];
+for (const [caso, desc, fn, ok] of casosLink) { const r = fn(); checa('link v8', caso, desc, ok(r), JSON.stringify(r).slice(0, 300)); }
+
 // ------------------------------------------------------------ ligação das peças
 const c = main.connections;
 const destinos = (no, i = 0) => (c[no]?.main?.[i] ?? []).map(x => x.node);
@@ -382,6 +425,10 @@ checa('fluxo', 'G8', 'v7: prazo do atualizar_lead só com códigos internos (sem
   descCampo('atualizar_lead', 'prazo').startsWith('Código interno, nunca mostre ao cliente:') && !/sem pressa|urgente|até 3/.test(descCampo('atualizar_lead', 'prazo')), descCampo('atualizar_lead', 'prazo'));
 checa('fluxo', 'G9', 'v7: descrição do atualizar_lead sem "cadastro"', !/cadastro/i.test(ferr('atualizar_lead').parameters.description));
 checa('fluxo', 'G10', 'v7: ver_imovel também para "ainda está disponível?"', ferr('ver_imovel').parameters.description.includes('ou perguntar se ele ainda está disponível'));
+checa('fluxo', 'G11', 'v8: quer_alerta sem "chamá-la" e sem "perfil anotado" (a IA copiava)', (() => {
+  const d = descCampo('atualizar_lead', 'quer_alerta');
+  return d.includes('deixar anotado para a equipe chamar quando surgir algo') && !/cham[aá]-la|perfil anotado/.test(d);
+})());
 checa('fluxo', 'G7', 'nada publicado no JSON (active = false)', [main, atualizar, pedir, notificar].every(w => w.active === false));
 
 console.table(resultados);

@@ -1151,6 +1151,96 @@ Só registrado (nada foi mudado além dos 4 pontos aprovados):
 
 ---
 
+## Reteste do v7 (06/12)
+
+**Contexto.** Rodado pelo usuário em 06/12 no "Open chat" do fluxo principal, em duas sessões:
+- sessão A, `teste-f3b51…`: compra em Bragança (`interacoes` 118 a 120);
+- sessão B, `teste-62869…`: aluguel em Salinópolis, numa sessão nova para a busca vazia não herdar o
+  perfil da sessão A (`interacoes` 121 e 122).
+- Modelo: Nemotron 3.5 Lightning em todas, sem reserva e sem erro.
+
+| # | id | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|---|
+| 1 | 118 | Oi! Quero comprar uma casa em Bragança. | `buscar_imoveis`, `atualizar_lead` | 29,8 s | ✅ sem `\begin{...}`, sem "cadastro" e sem categorias. ❌ 3 perguntas numeradas na mesma mensagem. ⚠️ "eu busco mais imóveis e **salvo seu perfil**". ⚠️ link em Markdown `[Ver no site](url)`. ⚠️ não se apresentou |
+| 2 | 119 | Até uns 200 mil, pelo Minha Casa Minha Vida. | `atualizar_lead`, `buscar_imoveis` | 11,3 s | ✅ uma pergunta só, aberta. ⚠️ repetiu o cartão inteiro da FAKE-0001 ("a busca trouxe a mesma casa que já mostrei") |
+| 3 | 120 | Ela ainda está disponível? | `ver_imovel` | 4,8 s | ✅ chamou `ver_imovel` antes de responder (no v6 respondia de memória). ⚠️ mandou de novo descrição e link |
+| 4 | 121 | Tem apartamento pra alugar em Salinópolis? | `buscar_imoveis` | 10,5 s | ✅ ofereceu o aviso uma vez e parou ali, sem perguntar o prazo antes. ✅ só sugeriu Belém, que veio em `alternativas`. ❌ **sem o link do site**, que o prompt manda sempre incluir na busca vazia. ❌ "para a equipe **chamá‑la**", em 3ª pessoa, copiado do prompt |
+| 5 | 122 | Pode anotar sim. | `atualizar_lead` | 9,4 s | ✅ `quer_alerta` salvo e só depois perguntou a faixa de valor. ⚠️ "**Anotei que** você quer apartamento… e **ativou o aviso de alerta**": comentou o que salvou, com linguagem de sistema |
+
+**Conferência com SQL, feita pelo usuário:** o lead `teste-62869…` na tabela `leads` ficou com
+aluguel, apartamento, Salinópolis e `quer_alerta = t`. A ferramenta salvou o que a pessoa
+disse, e o aviso foi registrado de fato, não só prometido no texto.
+
+**Origem do "chamá‑la"** (varredura do v8): duas fontes que a IA lê. Uma é o próprio prompt ("Se a
+pessoa aceitar deixar o perfil anotado para a equipe chamá-la…"). A outra é a descrição do campo
+`quer_alerta` do `atualizar_lead` ("…para a equipe chamá-la quando surgir algo"). O modelo copiou a
+instrução, que estava escrita sobre o cliente e não para ele.
+
+---
+
+## Prompt: v7 → v8
+
+A v8 (`prompts/sistema-v8.md`) corrige os achados do reteste do v7. O usuário aprovou o diff e a
+varredura em 06/12/2026. Mesma regra de antes: regra fixa no código, jeito de falar no prompt.
+**Novidade da v8:** as frases que o cliente pode ver ficam escritas já para ele (2ª pessoa, sem termos
+internos), porque o modelo copia o prompt.
+
+### No código (`n8n/gerar_workflows.py`)
+
+| O que | Antes → depois | Onde |
+|---|---|---|
+| Garantia do link | se algum `buscar_imoveis` do turno voltou vazio (e nenhum achou nada) e o texto não tem o `SITE_URL`, acrescenta "Você pode ver todas as opções no site: <SITE_URL>" e marca `link_pelo_codigo`. Vem **antes** da garantia do aviso, para a oferta do aviso continuar sendo a última frase | "Resposta da IA" |
+| Frase da garantia do aviso | "Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim." → "Se quiser, deixo anotado para a equipe te chamar quando aparecer algo assim." (sem "perfil", e quem chama é a equipe). Continua reconhecida pela lista `JA_OFERECEU` ("anot", "te chamar", "quando aparecer"), então não duplica | "Resposta da IA" |
+| Descrição do `quer_alerta` | "…deixar o perfil anotado para a equipe chamá-la quando surgir algo" → "…deixar anotado para a equipe chamar quando surgir algo" | ferramenta `atualizar_lead` (nó do fluxo principal) |
+| Link em Markdown | `[texto](url)` → `texto: url`; sem texto (ou texto igual à url) → só a url. O WhatsApp não entende a sintaxe Markdown de link e mostraria os colchetes | "Formatar para WhatsApp" |
+
+Como antes, só o fluxo principal mudou. Ele foi reimportado **despublicado**, e nenhuma ferramenta
+precisou ser republicada.
+
+### No prompt
+
+| Regra | Texto novo (resumo) | Por quê |
+|---|---|---|
+| (a) Qualificação | "Faça uma pergunta por mensagem e espere a resposta… Se faltar mais de uma informação, pergunte primeiro a que mais ajuda a busca." Saíram as opções entre parênteses da lista | msg 1: 3 perguntas numeradas; várias perguntas cansam quem lê no celular |
+| (b) Salvar | "Salvar é silencioso…" → "Salvar acontece nos bastidores: … siga a conversa normalmente, sem comentar que salvou." A exceção é confirmar o aviso | msg 5: "Anotei que você quer…" |
+| (c) Imóvel repetido | se a busca trouxer um imóvel já mostrado, não repetir código, preço e link; exemplo: "Nesse perfil, a casa que te mostrei ainda é a única opção no momento." | msg 2: o cartão inteiro de novo |
+| (d) Oferta do aviso | "ofereça o aviso na mesma mensagem, com uma pergunta, por exemplo: "Quer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?" Depois pare aí: espere a resposta." | msg 4: a oferta foi copiada da instrução em 3ª pessoa |
+| Varredura 1 | aceite do aviso: "chame atualizar_lead com quer_alerta = true e confirme numa frase curta… por exemplo: "Combinado! Se aparecer algo assim, a equipe te chama por aqui."" (saíram "chamá-la" e "quer_alerta = sim") | origem do "chamá‑la" e do "aviso de alerta" |
+| Varredura 3 | Objetivo 2: "Entender aos poucos o que a pessoa procura, de forma natural, numa conversa." (saiu "salvar esse perfil") | msg 1: "salvo seu perfil" |
+| Varredura 4 | busca vazia: "diga… que no momento não temos o que a pessoa pediu, por exemplo (adapte ao que a pessoa pediu): "No momento não temos apartamento para alugar em Salinópolis."" | no v6 virou "O catálogo não tem imóveis com esse perfil" |
+| Varredura 5 | "Perfil já salvo deste cliente (dados internos: use para não perguntar de novo, não repita para o cliente): [[LEAD]]" | o resumo do lead usa rótulos internos |
+| Varredura 7 | exemplo da pergunta na dúvida: "Quer que um corretor continue o atendimento com você?" | frase pronta em 2ª pessoa |
+
+Ficou como está (decisão do usuário): o item 8 da varredura, com "a pessoa", "ela" e "DELA" em
+instruções que não são frases para o cliente.
+
+**Para observar no próximo reteste (não entrou no v8):** a msg 1 não se apresentou. Se repetir, dá
+para garantir a apresentação no código, na primeira mensagem da conversa.
+
+### Testes novos (offline, 0 chamadas ao modelo)
+
+- `fase5.test.js` (133/133):
+  - LK1–LK8, garantia do link:
+    - link ausente → acrescenta;
+    - já tem o link → não mexe;
+    - a busca achou algo → não mexe;
+    - **LK4: o texto exato da msg 4** (id 121, com o hífen U+2011 de "chamá‑la" e os espaços no fim)
+      ganha o link e não ganha um segundo aviso;
+    - link antes do aviso, `SITE_URL` com barra no fim ou vazio, e busca com erro.
+  - AO8–AO9: a frase nova da garantia e o exemplo do prompt v8 contam como oferta (não duplica no
+    turno seguinte). AV14 confere o mesmo rodando a garantia duas vezes.
+  - G11: a descrição do `quer_alerta` não tem "chamá-la" nem "perfil anotado".
+- `formatar-whatsapp.test.js` (F1–F9 continuam passando):
+  - F10: o link do cartão vira "Ver no site: url";
+  - F11: mais de um link na mesma mensagem;
+  - F12: texto sem link em Markdown não muda (link solto e colchete comum ficam);
+  - F13: url sem texto (ou texto igual à url) vira só a url.
+- `prompt.test.js`: v8 em uso, cada texto novo de (a) a (d) e da varredura, e confere que saíram as
+  opções entre parênteses, "Salvar é silencioso", "chamá-la", "quer_alerta = sim", "salvar esse
+  perfil" e "não temos esse perfil".
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**

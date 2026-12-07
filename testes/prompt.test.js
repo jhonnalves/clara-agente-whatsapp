@@ -71,8 +71,7 @@ checa('v6: aviso na mesma mensagem, com ou sem alternativas', noPrompt.includes(
 checa('v6: preço do imóvel via preco_formatado', noPrompt.includes('Para o preço do imóvel, use sempre preco_formatado.'));
 checa('v6: MCMV dito uma vez só', noPrompt.includes('Minha Casa Minha Vida já aceita financiamento: diga uma vez só.'));
 // v7 (depois do reteste do v6; cada regra nova explica o porquê)
-checa('v7 é o prompt em uso', VERSAO === 'sistema-v7.md');
-checa('v7: oferece o aviso e espera (com o porquê)', noPrompt.includes('Ofereça o aviso e pare aí: espere a resposta. Só pergunte o que falta (valor, prazo) depois que a pessoa aceitar.') &&
+checa('v7: oferece o aviso e espera (com o porquê; texto do v8)', noPrompt.includes('Depois pare aí: espere a resposta. Só pergunte o que falta (valor, prazo) depois que a pessoa aceitar.') &&
   noPrompt.includes('faz parecer que estamos coletando dados à força'));
 checa('v6 → v7: a frase antiga do aviso saiu', !noPrompt.includes('Só pergunte o que falta (valor, prazo) se a pessoa aceitar o aviso.'));
 checa('v7: pergunta aberta, sem opções nem exemplos de resposta (com o porquê)', noPrompt.includes('faça uma pergunta aberta e natural, como um corretor faria no WhatsApp') &&
@@ -84,5 +83,24 @@ checa('v7: o prompt não lista as categorias de prazo em linguagem de cliente', 
 checa('v7: disponibilidade = chamar ver_imovel antes, com o porquê', noPrompt.includes('chame ver_imovel antes de responder, mesmo que ele já tenha aparecido na conversa') &&
   noPrompt.includes('afirmar de memória pode enganar o cliente') && noPrompt.includes('não mande o cartão de novo'));
 checa('v6 → v7: o exemplo "Sim, continua disponível!" (sem consulta) saiu', !noPrompt.includes('"Sim, continua disponível!"'));
+// v8 (depois do reteste do v7; frases que o cliente pode ver já escritas para ele)
+checa('v8 é o prompt em uso', VERSAO === 'sistema-v8.md');
+checa('v8 (a): uma pergunta por mensagem, com o porquê e a prioridade', noPrompt.includes('Faça uma pergunta por mensagem e espere a resposta') &&
+  noPrompt.includes('cansam quem está lendo no celular') && noPrompt.includes('pergunte primeiro a que mais ajuda a busca'));
+checa('v7 → v8 (a): as opções entre parênteses da Qualificação saíram', !noPrompt.includes('(compra, aluguel ou temporada)') &&
+  !noPrompt.includes('(à vista, financiamento ou Minha Casa Minha Vida'));
+checa('v8 (b): salvar nos bastidores, sem comentar', noPrompt.includes('Salvar acontece nos bastidores') && !noPrompt.includes('Salvar é silencioso'));
+checa('v8 (c): não repetir código, preço e link de imóvel já mostrado', noPrompt.includes('não repita o código, o preço e o link') &&
+  noPrompt.includes('"Nesse perfil, a casa que te mostrei ainda é a única opção no momento."'));
+checa('v8 (d): oferta do aviso como pergunta, sem redundância', noPrompt.includes('ofereça o aviso na mesma mensagem, com uma pergunta, por exemplo: "Quer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?"') &&
+  !noPrompt.includes('Ofereça o aviso e pare aí'));
+checa('v8: nenhum "chamá-la" / "chamá‑la" no prompt (origem da msg 4)', !/cham[aá][-‑]la/i.test(noPrompt));
+checa('v8: quer_alerta = true (não "= sim") e confirmação com exemplo', noPrompt.includes('quer_alerta = true') && !noPrompt.includes('quer_alerta = sim') &&
+  noPrompt.includes('"Combinado! Se aparecer algo assim, a equipe te chama por aqui."'));
+checa('v8: objetivo sem "salvar esse perfil"', !noPrompt.includes('salvar esse perfil') && !noPrompt.includes('perfil dela'));
+checa('v8: busca vazia com exemplo adaptável, sem "não temos esse perfil"', noPrompt.includes('por exemplo (adapte ao que a pessoa pediu): "No momento não temos apartamento para alugar em Salinópolis."') &&
+  !noPrompt.includes('não temos esse perfil'));
+checa('v8: [[LEAD]] marcado como dado interno', /dados internos: use para não perguntar de novo, não repita para o cliente\): /.test(noPrompt));
+checa('v8: exemplo de pergunta do corretor na dúvida', noPrompt.includes('"Quer que um corretor continue o atendimento com você?"'));
 
 process.exit(falhas ? 1 : 0);

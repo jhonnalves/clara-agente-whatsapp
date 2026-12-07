@@ -39,6 +39,19 @@ const casos = [
   ['F9', 'emoji e quebras de linha preservados',
     'Oi! Sou a Clara 😊\n\nQuer **comprar** ou alugar?',
     'Oi! Sou a Clara 😊\n\nQuer *comprar* ou alugar?'],
+  // v8: link em Markdown (reteste do v7, msgs 1 a 3: "[Ver no site](url)")
+  ['F10', 'link do cartão em Markdown vira "texto: url"',
+    '*FAKE-0001* – Casa em Bragança\nR$ 185.000\n[Ver no site](https://imobiliaria.selucia.workers.dev/imoveis/FAKE-0001)',
+    '*FAKE-0001* – Casa em Bragança\nR$ 185.000\nVer no site: https://imobiliaria.selucia.workers.dev/imoveis/FAKE-0001'],
+  ['F11', 'mais de um link na mesma mensagem',
+    '1. [Ver no site](https://s.dev/imoveis/FAKE-0001)\n2. [Ver no site](https://s.dev/imoveis/FAKE-0002) e [todas as opções](https://s.dev)',
+    '1. Ver no site: https://s.dev/imoveis/FAKE-0001\n2. Ver no site: https://s.dev/imoveis/FAKE-0002 e todas as opções: https://s.dev'],
+  ['F12', 'texto sem link em Markdown não muda (nem link solto nem colchete comum)',
+    'Veja em https://s.dev/imoveis/FAKE-0001 [foto em breve] (sem pressa)',
+    'Veja em https://s.dev/imoveis/FAKE-0001 [foto em breve] (sem pressa)'],
+  ['F13', 'url sem texto (ou texto igual à url) vira só a url',
+    'Site: [](https://s.dev) e [https://s.dev/x](https://s.dev/x)',
+    'Site: https://s.dev e https://s.dev/x'],
 ];
 
 let falhas = 0;

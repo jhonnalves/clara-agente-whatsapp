@@ -1,7 +1,7 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 03/12/2026. **Fase 5 fechada** e **prompt v7 aplicado** (falta o reteste no chat). Progresso: 62%.
+> Última atualização: 06/12/2026. **Fase 5 fechada**, **reteste do v7 feito** e **prompt v8 aplicado** (falta o reteste no chat). Progresso: 62%.
 
 ## Próximo passo
 
@@ -9,14 +9,16 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Reteste do v7 no chat** (tarefa do usuário, gasta requisições): repetir as 4 mensagens do reteste
-   do v6 (`docs/COMO-FUNCIONA.md`, "Reteste do v6 (03/12)") e conferir:
-   - sem `\begin{...}` no texto (ou `limpeza_pelo_codigo` no log);
-   - "Ela ainda está disponível?" chama `ver_imovel` antes de responder;
-   - a busca vazia oferece o aviso uma vez só e para ali, sem perguntar o prazo antes do aceite;
-   - nenhuma pergunta lista categorias, e nenhuma resposta usa "cadastro".
-   Pendências da varredura e o item "um perfil por lead" estão no `ROADMAP.md`: decidir com o usuário
-   se entram num v8.
+2. **Reteste do v8 no chat** (tarefa do usuário, gasta requisições): repetir as 5 mensagens do reteste
+   do v7, em duas sessões (`docs/COMO-FUNCIONA.md`, "Reteste do v7 (06/12)"), e conferir:
+   - uma pergunta por mensagem (a msg 1 do v7 fez 3);
+   - sem "salvo seu perfil", sem "Anotei que…" e sem "aviso de alerta";
+   - o imóvel repetido pela busca não volta com código, preço e link;
+   - a busca vazia tem o link do site (ou `link_pelo_codigo` no log) e oferece o aviso em 2ª pessoa,
+     sem "chamá-la";
+   - nenhum `[texto](url)` na resposta registrada em `interacoes`;
+   - **observar:** a 1ª mensagem se apresenta? (no v7 não se apresentou; se repetir, garantir no
+     código).
 3. **Depois, a fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a
    troca do catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`. O novo catálogo precisa
    manter `preco` e `finalidade`, porque o `preco_formatado` sai deles.
@@ -27,13 +29,15 @@
   - lead, trava humana, comandos `#bot` e avisos na tabela `avisos`;
   - explicação em `docs/COMO-FUNCIONA.md`, seções "Fase 5", "Resultado do roteiro de chat da fase 5",
     "Prompt: v4 → v5", "Diagnóstico de lentidão (02/12)" e "Reteste do v5 (02/12)".
-- **Prompt v7** (`prompts/sistema-v7.md`, desde 03/12), com garantias no código:
+- **Prompt v8** (`prompts/sistema-v8.md`, desde 06/12), com garantias no código:
   - oferta do aviso na busca vazia (`aviso_pelo_codigo`), que também reconhece "anot", "te chamar"
     etc.;
+  - link do site na busca vazia (`link_pelo_codigo`);
   - `preco_formatado`;
   - limpeza de restos de markup (`limpeza_pelo_codigo`);
+  - link em Markdown `[texto](url)` convertido para "texto: url" no "Formatar para WhatsApp";
   - descrição do `prazo` só com códigos internos.
-  Ver `docs/COMO-FUNCIONA.md`, "Prompt: v5 → v6", "Reteste do v6" e "Prompt: v6 → v7".
+  Ver `docs/COMO-FUNCIONA.md`, de "Prompt: v5 → v6" até "Prompt: v7 → v8".
 - **Modelos** (desde 02/12):
   - principal: Nemotron 3.5 Lightning com raciocínio `low` (de 5 a 22 s por resposta no reteste);
   - reserva: Gemma, sem a opção de raciocínio;

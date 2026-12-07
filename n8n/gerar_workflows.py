@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v7.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v8.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -476,7 +476,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v7.md"
+PROMPT_VERSAO = "sistema-v8.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -592,7 +592,7 @@ if (aviso && texto) {
 }
 
 // Garantia do aviso na busca vazia (achado a do reteste do v5).
-const FRASE_AVISO = 'Se quiser, deixo seu perfil anotado e te aviso quando aparecer um imóvel assim.';
+const FRASE_AVISO = 'Se quiser, deixo anotado para a equipe te chamar quando aparecer algo assim.';
 let buscaVazia = false, buscaAchou = false, alertaNoTurno = false;
 for (const p of passos) {
   const r = lerObs(p.observation);
@@ -603,6 +603,14 @@ for (const p of passos) {
     const q = p.action?.toolInput?.quer_alerta;
     if (q === true || semAcento(q) === 'true') alertaNoTurno = true;
   }
+}
+// GARANTIA DO LINK (reteste do v7, msg 4: busca vazia respondida sem o link do site).
+// Mesmo critério de "busca vazia" da garantia do aviso. Vem ANTES do aviso, para a oferta
+// do aviso continuar sendo a última frase (é ela que pede resposta).
+const siteUrl = String($env.SITE_URL || '').trim().replace(/\/$/, '');
+if (buscaVazia && !buscaAchou && texto && siteUrl && !texto.includes(siteUrl)) {
+  texto += '\n\nVocê pode ver todas as opções no site: ' + siteUrl;
+  marcas.push('link_pelo_codigo');
 }
 // Três situações, separadas de propósito:
 //  - a leitura do "Decidir caminho" falhou -> 'nao_sei': não acrescenta (melhor calar do que repetir);
@@ -648,9 +656,16 @@ return { json: {
 JS_FORMATAR_WHATSAPP = r"""// FORMATAR PARA WHATSAPP: regra de formatação garantida no CÓDIGO.
 // O prompt pede *negrito* com UM asterisco, mas o modelo às vezes manda **negrito**
 // (padrão Markdown), que no WhatsApp aparece com os asteriscos sobrando.
-// Só mexe em duas coisas; o resto do texto (links, listas, emojis) fica igual.
+// Também troca link em Markdown "[texto](url)" por "texto: url" (reteste do v7: o modelo
+// mandou "[Ver no site](url)", e o WhatsApp não entende essa sintaxe e mostra os colchetes).
+// Só mexe nessas três coisas; o resto do texto (links soltos, listas, emojis) fica igual.
 const original = String($json.output ?? '');
 const formatado = original
+  // [texto](url) -> "texto: url"; sem texto (ou texto igual à url) -> só a url
+  .replace(/\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, url) => {
+    const rotulo = t.trim().replace(/:$/, '').trim();
+    return rotulo && rotulo !== url ? rotulo + ': ' + url : url;
+  })
   // **texto** -> *texto*  (não atravessa linhas, para não juntar trechos distantes)
   .replace(/\*\*([^*\n]+?)\*\*/g, '*$1*')
   // "# Título", "## Título"... no INÍCIO da linha -> "Título"  ("#1" ou "site/#x" ficam)
@@ -1361,7 +1376,7 @@ main_nodes = [
          ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse."),
          ("prazo", "string", "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo. Vazio se não disse."),
          ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum."),
-         ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar o perfil anotado para a equipe chamá-la quando surgir algo. Senão false.")],
+         ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar anotado para a equipe chamar quando surgir algo. Senão false.")],
         fixos=[("telefone", "={{ $json.telefone }}")]),
     ferramenta("pedir_humano", WF_PEDIR, NOME_PEDIR, [4040, 640],
         "Passa o atendimento para um corretor humano: avisa a equipe e deixa a IA em silêncio com este "
