@@ -9,8 +9,11 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` no site (tarefa do usuário) e a troca do
-   catálogo fake pelo HTTP Request, com o campo `vagas_cobertas`. O novo catálogo precisa manter
+2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` já existe no repo do site
+   (`C:UsersjhonatanDesktopsite-imobiliaria`, commit `9432680`), **sem deploy**: o deploy só
+   com OK do usuário, depois de ver o JSON. Depois, etapa 3: troca do catálogo fake pelo HTTP
+   Request, com os ajustes listados em `ARQUITETURA.md` seção 4.3 (terreno, alugado, MCMV,
+   diária, `vagas_cobertas`). O novo catálogo precisa manter
    `codigo`, `url`, `preco` e `finalidade`: o `preco_formatado` sai de `preco` e `finalidade`, e a
    garantia do link do imóvel usa `codigo` e `url`.
 3. **Prompt congelado no v9** (decisão de 07/12): os achados que sobraram estão no `ROADMAP.md`, para

@@ -296,80 +296,125 @@ estiver estável e, durante o desenvolvimento, limpar execuções antigas automa
 
 ### 4.1 Situação atual
 
-O site **não tem endpoint JSON**. Os dados existem (12 imóveis com esquema completo), mas estão
-embutidos no HTML gerado pelo Next.js. Dá para extraí-los (eu fiz isso no diagnóstico), mas é uma
-**gambiarra frágil**: qualquer mudança visual ou atualização do Next.js quebra a extração sem aviso,
-e aí o agente fica "cego" ou, pior, recebe dados pela metade.
+**Fase 6, etapa 2 (07/12): a rota existe no repositório do site, ainda sem deploy.** Até o deploy
+(que só acontece com o OK do usuário, depois de ver o JSON), o agente segue com o catálogo fake.
+
+- **Repositório do site:** `C:\Users\jhonatan\Desktop\site-imobiliaria` (remote
+  `github.com/jhonnalves/terra-firme-imobiliaria`, pacote `terra-firme-imoveis`). O nome da pasta é
+  diferente do nome do repositório.
+- **Como o site é feito:** Next.js 16 com `output: "export"` (todo estático), servido por um Worker
+  só de arquivos da Cloudflare chamado `imobiliaria` (`imobiliaria.selucia.workers.dev`). Os imóveis
+  ficam em `data/imoveis.ts`, lidos só por `lib/imoveis.ts`.
+- **Antes (diagnóstico de 27/11):** sem endpoint JSON, os dados estavam só embutidos no HTML. Extrair
+  de lá seria uma **gambiarra frágil**: qualquer mudança visual quebraria a extração sem aviso.
 
 **Por que fonte única via HTTP do site publicado?** Se o agente lesse um arquivo local do repo do site,
 você teria duas cópias que podem divergir: o site mostra um preço e o bot fala outro. Lendo do site
 publicado, **o que o cliente vê no site é exatamente o que o bot sabe**. Mudou no site, mudou no bot.
 
-### 4.2 O que precisa ser adicionado no site (tarefa separada, no repo `terra-firme-imobiliaria`)
+### 4.2 O contrato: `GET /api/imoveis.json`, versão 1
 
-> ⚠️ Não vou alterar esse repo. Esta é a especificação para a outra tarefa.
+**Onde:** `app/api/imoveis.json/route.ts` no site, com `dynamic = "force-static"` (mesmo padrão do
+sitemap e das imagens de preview). Com `output: "export"`, o Next 16 grava o resultado no build como o
+arquivo `out/api/imoveis.json` (conferido na documentação que vem no projeto,
+`node_modules/next/dist/docs/01-app/02-guides/static-exports.md`, "Route Handlers"). O formato está em
+`lib/catalogo-api.ts`. Sai **do mesmo build** que as páginas: o JSON e o site nunca divergem, e imóvel
+novo exige build e deploy (como as páginas).
 
-**Rota:** `GET /api/imoveis.json` (Route Handler do Next.js, ex.: `app/api/imoveis.json/route.ts`),
-lendo **a mesma fonte de dados** que as páginas `/imoveis` usam.
-
-**Resposta:**
+**Formato:**
 
 ```json
 {
   "versao": 1,
-  "gerado_em": "2026-11-27T12:00:00-03:00",
+  "gerado_em": "2026-12-08T02:21:48.238Z",
   "total": 12,
   "imoveis": [
     {
-      "codigo": "TF-0163",
-      "url": "https://imobiliaria.selucia.workers.dev/imoveis/TF-0163",
-      "titulo": "Apartamento de 2 quartos com vista no Marco",
-      "finalidade": "aluguel",
+      "codigo": "TF-0131",
+      "titulo": "Apartamento de 2 quartos com elevador no Centro",
+      "finalidade": "venda",
       "tipo": "apartamento",
       "status": "disponivel",
-      "cidade": "Belém",
-      "bairro": "Marco",
-      "endereco_aproximado": "Próximo ao Bosque Rodrigues Alves",
-      "preco": 2600,
-      "condominio": 580,
-      "iptu": 95,
-      "area_util": 64,
+      "cidade": "Castanhal",
+      "bairro": "Centro",
+      "endereco_aproximado": "A duas quadras da Praça do Estrela",
+      "preco": 245000,
+      "condominio": 320,
+      "iptu": 60,
+      "area_util": 58,
       "area_terreno": null,
       "quartos": 2, "suites": 1, "banheiros": 2, "vagas": 1,
-      "caracteristicas": ["Varanda", "Elevador", "Aceita pet"],
+      "vagas_cobertas": 1,
+      "condicoes_pagamento": "Financiamento com uso de FGTS",
+      "caracteristicas": ["Elevador", "Portaria", "Sacada", "Armários planejados",
+                          "Aceita financiamento", "Aceita FGTS", "Minha Casa Minha Vida"],
       "descricao": "…",
-      "foto_principal": "https://imobiliaria.selucia.workers.dev/fotos/8363711",
-      "aceita_financiamento": false,
-      "elegivel_mcmv": false,
-      "condicoes_pagamento": "Seguro-fiança ou caução",
+      "destaque": false,
+      "criado_em": "2026-07-30T15:20:00-03:00",
       "loteamento_slug": null,
-      "atualizado_em": "2026-09-28T13:10:00-03:00"
+      "url": "https://imobiliaria.selucia.workers.dev/imoveis/TF-0131",
+      "foto_principal": "https://imobiliaria.selucia.workers.dev/fotos/34096902-960.webp",
+      "aceita_financiamento": true,
+      "elegivel_mcmv": true
     }
   ]
 }
 ```
 
-Requisitos da rota:
+**Campos e valores:**
 
-- **Campos novos:** `url` absoluta (o bot manda o link), `foto_principal` absoluta,
-  `aceita_financiamento`, `elegivel_mcmv`, `condicoes_pagamento`. *Por quê:* hoje financiamento/MCMV só
-  aparece no texto livre. Com campos estruturados, o filtro é exato, sem a IA "interpretar" descrição.
-- **Fora do JSON:** `lat`/`lng` exatos (o bot não precisa disso e não é bom expor), rascunhos.
-- Incluir `reservado` e `vendido` com o `status` correto. O agente filtra. *Por quê:* se o lead
-  perguntar do TF-0098 que viu ontem, o bot pode dizer "esse já foi vendido" em vez de "não conheço".
-- `Cache-Control: public, max-age=300`: o Cloudflare segura 5 min, o site não sofre com o bot.
-- `Content-Type: application/json; charset=utf-8` (acentos!).
-- Campo `versao`: se o formato mudar no futuro, o fluxo detecta e não quebra silenciosamente.
+| Campo | Tipo | Valores / origem |
+|---|---|---|
+| `codigo` | string | `TF-0000`; chave da url |
+| `finalidade` | string | `venda`, `aluguel`, `temporada` |
+| `tipo` | string | `casa`, `apartamento`, `terreno`, `lote_loteamento`, `casa_praia`, `ponto_comercial`, `sitio` |
+| `status` | string | `disponivel`, `reservado`, `vendido`, `alugado` |
+| `preco` | number | venda: total; aluguel: por mês; **temporada: por diária** |
+| `condominio`, `iptu`, `area_util`, `area_terreno` | number ou null | mensais / m² |
+| `quartos`, `suites`, `banheiros`, `vagas`, `vagas_cobertas` | number | `vagas_cobertas` ≤ `vagas` (0 se a descrição não diz) |
+| `condicoes_pagamento` | string ou null | texto curto, preenchido a partir da descrição |
+| `caracteristicas` | string[] | as mesmas da página do imóvel |
+| `aceita_financiamento`, `elegivel_mcmv` | boolean | **derivados** das características por texto exato: "Aceita financiamento" e "Minha Casa Minha Vida" |
+| `url`, `foto_principal` | string (absoluta) | `foto_principal` já com `-960.webp`, ou null |
+| `titulo`, `bairro`, `cidade`, `endereco_aproximado`, `descricao`, `destaque`, `criado_em`, `loteamento_slug` | como no site | — |
 
-### 4.3 Enquanto o JSON não existir
+Requisitos (todos atendidos na etapa 2):
 
-Opções (decisão sua, ver [seção 14](#14-decisões-para-aprovar)):
+- **Fora do JSON:** `lat`/`lng` (o bot não precisa e não é bom expor), `video_url` e a galeria `fotos[]`.
+- **Financiamento e MCMV vêm das características**, a mesma lista que o cliente vê na página: o bot só
+  sabe o que o site mostra. Comparação exata (sem "contém"), então "Não aceita financiamento" nunca
+  vira `true`.
+- Inclui `reservado`, `vendido` e `alugado` com o `status` correto. O agente filtra. *Por quê:* se o
+  lead perguntar do TF-0098 que viu ontem, o bot pode dizer "esse já foi vendido" em vez de "não conheço".
+- `Cache-Control: public, max-age=300` (em `public/_headers`): o Cloudflare segura 5 min, o site não
+  sofre com o bot, e um imóvel publicado chega ao agente em até 5 min depois do deploy.
+- `versao`: se o formato mudar, o fluxo detecta (`versao !== 1` → erro alto) e não quebra em silêncio.
+- **Conferir depois do deploy:** o `Content-Type` servido (`application/json`; JSON é UTF-8 por
+  definição, então os acentos chegam certos mesmo sem `charset`).
+- **Teste no site:** `npm run build && npm run teste:catalogo` (272 conferências nos 12 imóveis).
 
-- **A (recomendada):** fazer a tarefa do site primeiro (é pequena) e só então construir a tool.
-  Enquanto isso, construo e testo todo o resto (filtro, banco, memória, handoff) com uma tool "fake"
-  que devolve 2 imóveis fixos.
-- **B:** tool provisória que extrai os dados do HTML de `/imoveis` (o que fiz no diagnóstico), marcada
-  como temporária, com uma validação que falha alto se o formato mudar.
+**Diferenças em relação à especificação de 27/11:** `atualizado_em` não existe (há `criado_em`; o
+agente não usa nenhum dos dois); `foto_principal` agora tem a largura e a extensão (o exemplo antigo,
+`/fotos/8363711`, daria 404: o arquivo real é `/fotos/8363711-960.webp`); `vagas_cobertas` é novo.
+
+### 4.3 Etapa 3: troca no agente (a fazer, depois do deploy)
+
+Trocar o nó do catálogo fake por um HTTP Request para `${SITE_URL}/api/imoveis.json`. O "Filtrar
+imóveis" e o "Ver imóvel" continuam lendo o mesmo formato, mas precisam de ajustes:
+
+- **`terreno` como tipo próprio:** hoje o `TIPO` do filtro traduz "terreno" para `lote_loteamento`, e
+  um terreno avulso do site ficaria de fora. Decidir se "terreno" busca os dois.
+- **Aceitar o status `alugado`:** o filtro já só oferece `disponivel`; conferir que o `ver_imovel`
+  explica `alugado` como explica `vendido` e `reservado` (o aviso usa o próprio status).
+- **MCMV agora vem do site:** `elegivel_mcmv` vem da característica "Minha Casa Minha Vida" (hoje só no
+  TF-0131, apartamento de R$ 245 mil em Castanhal). A busca "MCMV em Bragança" vai voltar vazia, e
+  isso está certo.
+- **Preço de temporada é por diária:** `precoFormatado` hoje só acrescenta "/mês" no aluguel; o
+  TF-0150 (R$ 950) sairia sem "/diária".
+- **`vagas_cobertas`:** campo novo, chega no `ver_imovel` (que devolve tudo menos coordenadas). Usar
+  para resolver o "2 vagas cobertas" inventado (fase 5).
+- **Testes:** os testes offline e o `fumaca-fase4.sh` usam `FAKE-0001`/`FAKE-0002`; manter um catálogo
+  fixo para os testes e um teste novo com uma amostra do JSON real.
 
 ---
 
