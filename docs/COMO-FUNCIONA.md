@@ -1430,6 +1430,36 @@ No gerador, `ferramenta()` aceita `(nome, tipo, descrição)` = obrigatório ou
 
 ---
 
+## Reteste do pós-v9 (07/12)
+
+**Contexto.** Reteste curto rodado pelo usuário em 07/12 no "Open chat" do fluxo principal, sessão
+`40ae2…`, 2 mensagens (o mesmo roteiro de compra da sessão A do reteste do v9). Prompt sem mudança (v9).
+
+| # | Mensagem | Ferramentas | Tempo | Resultado |
+|---|---|---|---|---|
+| 1 | 1ª mensagem (compra) | `atualizar_lead`, `buscar_imoveis` | 11,2 s | ✅ `atualizar_lead` **aceito na 1ª chamada** só com `finalidade`, `tipo_imovel` e `regiao`. ✅ link no cartão (veio do próprio modelo; a garantia `link_imovel_pelo_codigo` não precisou agir). ✅ "(ex.: …)" removido ao vivo pela garantia. ⚠️ fez **3 perguntas numeradas de uma vez** (variação do modelo: o prompt não mudou) |
+| 2 | 2ª mensagem (valor e MCMV) | `atualizar_lead` | 11,5 s | ✅ `atualizar_lead` **aceito na 1ª** só com `valor_max` e `financiamento` (no v9: recusado e repetido). ✅ 18,4 mil tokens (antes ~25 mil). ✅ **prazo não foi chutado**. ⚠️ repetiu o cartão, usou "imediatinho" e fechou com "Responde aí que eu aviso a equipe!" (promete um contato que a pessoa não aceitou) |
+
+**O que a mudança de código resolveu.** As duas recusas de esquema sumiram e, com elas, a chamada
+repetida (menos tempo e menos tokens). O "prazo chutado" do reteste do v9 também sumiu, e a causa
+fica clara: com `prazo` obrigatório, o modelo **tinha** de mandar algum valor e inventava um
+(`sem_prazo`). Com o campo opcional, ele simplesmente não manda.
+
+**O que continua (limite do modelo, não do prompt).** Registrado no `ROADMAP.md`, nos pontos para
+avaliar na troca de modelo da fase 7:
+- várias perguntas na mesma mensagem (contra a regra "uma pergunta por mensagem" do v8);
+- "imediatinho" (linguagem estranha);
+- "aviso a equipe" sem a pessoa ter aceitado o aviso;
+- cartão repetido (já registrado no reteste do v9).
+
+**Conferência só de leitura (pedida antes da fase 6).** Com `quer_alerta = false` agora também como
+padrão quando o modelo omite o campo, um `true` já salvo **não** é sobrescrito: o `SQL_SALVAR_LEAD`
+faz `quer_alerta = l.quer_alerta OR EXCLUDED.quer_alerta`: o alerta só liga, nunca desliga
+(`true OR false = true`). A coluna é `boolean NOT NULL DEFAULT false` (`sql/001_schema.sql`), então
+não há caso `NULL`.
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**
