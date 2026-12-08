@@ -9,11 +9,12 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` já existe no repo do site
-   (`C:\Users\jhonatan\Desktop\site-imobiliaria`, commit `9432680`), **sem deploy**: o deploy só
-   com OK do usuário, depois de ver o JSON. Depois, etapa 3: troca do catálogo fake pelo HTTP
-   Request, com os ajustes listados em `ARQUITETURA.md` seção 4.3 (terreno, alugado, MCMV,
-   diária, `vagas_cobertas`). O novo catálogo precisa manter
+2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` está **publicada** em
+   `https://imobiliaria.selucia.workers.dev/api/imoveis.json` (repo do site
+   `C:\Users\jhonatan\Desktop\site-imobiliaria`, commit `9111cb3`, deploy de 07/12). Próximo: etapa 3,
+   troca do catálogo fake pelo HTTP Request, com os ajustes listados em `ARQUITETURA.md` seção 4.3
+   (terreno, alugado, MCMV, diária, `vagas_cobertas`) e um **roteiro de reteste novo**: com os dados
+   reais, "casa em Bragança até 200 mil" volta vazia (a única custa R$ 385 mil). O novo catálogo precisa manter
    `codigo`, `url`, `preco` e `finalidade`: o `preco_formatado` sai de `preco` e `finalidade`, e a
    garantia do link do imóvel usa `codigo` e `url`.
 3. **Prompt congelado no v9** (decisão de 07/12): os achados que sobraram estão no `ROADMAP.md`, para

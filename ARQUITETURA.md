@@ -296,8 +296,11 @@ estiver estável e, durante o desenvolvimento, limpar execuções antigas automa
 
 ### 4.1 Situação atual
 
-**Fase 6, etapa 2 (07/12): a rota existe no repositório do site, ainda sem deploy.** Até o deploy
-(que só acontece com o OK do usuário, depois de ver o JSON), o agente segue com o catálogo fake.
+**Fase 6, etapa 2 (07/12): a rota está publicada** em
+`https://imobiliaria.selucia.workers.dev/api/imoveis.json` (deploy autorizado pelo usuário em 07/12,
+versão do Worker `cd57f7c5…`, commit do site `9111cb3`). Conferido no ar: `versao` 1, `total` 12,
+`Cache-Control: public, max-age=300`, `Content-Type: application/json`. O agente ainda usa o catálogo
+fake até a etapa 3.
 
 - **Repositório do site:** `C:\Users\jhonatan\Desktop\site-imobiliaria` (remote
   `github.com/jhonnalves/terra-firme-imobiliaria`, pacote `terra-firme-imoveis`). O nome da pasta é
@@ -397,7 +400,7 @@ Requisitos (todos atendidos na etapa 2):
 agente não usa nenhum dos dois); `foto_principal` agora tem a largura e a extensão (o exemplo antigo,
 `/fotos/8363711`, daria 404: o arquivo real é `/fotos/8363711-960.webp`); `vagas_cobertas` é novo.
 
-### 4.3 Etapa 3: troca no agente (a fazer, depois do deploy)
+### 4.3 Etapa 3: troca no agente (a fazer; o site já está publicado)
 
 Trocar o nó do catálogo fake por um HTTP Request para `${SITE_URL}/api/imoveis.json`. O "Filtrar
 imóveis" e o "Ver imóvel" continuam lendo o mesmo formato, mas precisam de ajustes:
@@ -406,9 +409,16 @@ imóveis" e o "Ver imóvel" continuam lendo o mesmo formato, mas precisam de aju
   um terreno avulso do site ficaria de fora. Decidir se "terreno" busca os dois.
 - **Aceitar o status `alugado`:** o filtro já só oferece `disponivel`; conferir que o `ver_imovel`
   explica `alugado` como explica `vendido` e `reservado` (o aviso usa o próprio status).
-- **MCMV agora vem do site:** `elegivel_mcmv` vem da característica "Minha Casa Minha Vida" (hoje só no
-  TF-0131, apartamento de R$ 245 mil em Castanhal). A busca "MCMV em Bragança" vai voltar vazia, e
-  isso está certo.
+- **MCMV agora vem do site:** `elegivel_mcmv` vem da característica "Minha Casa Minha Vida", hoje no
+  TF-0131 (apartamento de R$ 245 mil em Castanhal) e no TF-0142 (casa de R$ 385 mil em Bragança).
+  Critério no site: à venda e dentro do teto da faixa 3, R$ 400 mil desde mar/2026 (Conselho Curador
+  do FGTS; fonte: Agência Gov).
+- **Roteiro de reteste novo:** as mensagens dos retestes (FAKE-0001, casa em Bragança por R$ 185 mil)
+  não servem mais. Com os dados reais, a única casa à venda em Bragança é o TF-0142, de R$ 385 mil:
+  "casa em Bragança até 200 mil pelo Minha Casa Minha Vida" agora **volta vazia, e isso está certo**.
+  Montar o roteiro da etapa 3 a partir do JSON publicado (ex.: casa em Bragança sem teto de valor ou
+  até 400 mil; MCMV em Castanhal; aluguel em Belém; temporada em Salinópolis, para ver a diária; um
+  vendido, TF-0098, e um reservado, TF-0171, pelo código).
 - **Preço de temporada é por diária:** `precoFormatado` hoje só acrescenta "/mês" no aluguel; o
   TF-0150 (R$ 950) sairia sem "/diária".
 - **`vagas_cobertas`:** campo novo, chega no `ver_imovel` (que devolve tudo menos coordenadas). Usar
