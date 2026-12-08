@@ -10,7 +10,7 @@
    - reteste do v5;
    - diagnóstico de lentidão.
 2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` já existe no repo do site
-   (`C:UsersjhonatanDesktopsite-imobiliaria`, commit `9432680`), **sem deploy**: o deploy só
+   (`C:\Users\jhonatan\Desktop\site-imobiliaria`, commit `9432680`), **sem deploy**: o deploy só
    com OK do usuário, depois de ver o JSON. Depois, etapa 3: troca do catálogo fake pelo HTTP
    Request, com os ajustes listados em `ARQUITETURA.md` seção 4.3 (terreno, alugado, MCMV,
    diária, `vagas_cobertas`). O novo catálogo precisa manter
