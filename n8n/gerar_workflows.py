@@ -2,7 +2,7 @@
 
 Uso (na raiz do repo):  python n8n/gerar_workflows.py
 Edite AQUI, não nos JSONs: os JSONs são gerados a partir deste arquivo.
-O prompt do agente vem de prompts/sistema-v9.md (ver PROMPT_VERSAO).
+O prompt do agente vem de prompts/sistema-v9.1.md (ver PROMPT_VERSAO).
 """
 import json, os, uuid
 
@@ -16,11 +16,14 @@ WF_MAIN = "TFagenteV1Principal"
 WF_TOOL = "TFtoolBuscarImoveis"
 WF_VER = "TFtoolVerImovel"
 WF_TOOLTEST = "TFtestesBuscaImoveis"
+WF_TESTECAT = "TFtestesCatalogo"
 # fase 5
 WF_ATUALIZAR = "TFtoolAtualizarLead"
 WF_PEDIR = "TFtoolPedirHumano"
 WF_NOTIFICAR = "TFnotificarAdmin"
 WF_TESTES5 = "TFtestesFase5"
+NOME_BUSCAR = "TF | tool buscar_imoveis"
+NOME_VER = "TF | tool ver_imovel"
 NOME_ATUALIZAR = "TF | tool atualizar_lead"
 NOME_PEDIR = "TF | tool pedir_humano"
 NOME_NOTIFICAR = "TF | notificar admin"
@@ -151,115 +154,101 @@ WITH ins AS (
 SELECT $1::text AS message_id,
        EXISTS (SELECT 1 FROM ins) AS nova;"""
 
-JS_CATALOGO_FAKE = r"""// CATÁLOGO FAKE: substitui temporariamente o GET em /api/imoveis.json do site.
-// Mesmo formato combinado na ARQUITETURA.md (seção 4.2). Quando o site tiver a rota,
-// este nó vira um HTTP Request e o nó "Filtrar imóveis" continua IGUAL.
-const site = String($env.SITE_URL || '').replace(/\/$/, '');
-return {
-  json: {
-    versao: 1,
-    fonte: 'FAKE',
-    gerado_em: '2026-11-27T12:00:00-03:00',
-    total: 2,
-    imoveis: [
-      {
-        codigo: 'FAKE-0001',
-        url: `${site}/imoveis/FAKE-0001`,
-        titulo: 'Casa de 3 quartos com quintal [FAKE]',
-        finalidade: 'venda',
-        tipo: 'casa',
-        status: 'disponivel',
-        cidade: 'Bragança',
-        bairro: 'Centro',
-        endereco_aproximado: 'Imóvel fictício para testes',
-        preco: 185000,
-        condominio: null,
-        iptu: 40,
-        area_util: 90,
-        area_terreno: 200,
-        quartos: 3, suites: 1, banheiros: 2, vagas: 2,
-        caracteristicas: ['Quintal', 'Área de serviço', 'Garagem coberta'],
-        descricao: 'Casa FICTÍCIA usada só para testar o agente. Aceita financiamento e Minha Casa Minha Vida.',
-        foto_principal: null,
-        aceita_financiamento: true,
-        elegivel_mcmv: true,
-        condicoes_pagamento: 'Financiamento bancário ou Minha Casa Minha Vida',
-        destaque: true,
-        loteamento_slug: null,
-        atualizado_em: '2026-11-27T12:00:00-03:00',
-      },
-      {
-        codigo: 'FAKE-0002',
-        url: `${site}/imoveis/FAKE-0002`,
-        titulo: 'Apartamento de 2 quartos perto do centro [FAKE]',
-        finalidade: 'aluguel',
-        tipo: 'apartamento',
-        status: 'disponivel',
-        cidade: 'Belém',
-        bairro: 'Centro',
-        endereco_aproximado: 'Imóvel fictício para testes',
-        preco: 2200,
-        condominio: 450,
-        iptu: 80,
-        area_util: 60,
-        area_terreno: null,
-        quartos: 2, suites: 1, banheiros: 2, vagas: 1,
-        caracteristicas: ['Varanda', 'Elevador', 'Portaria 24h'],
-        descricao: 'Apartamento FICTÍCIO usado só para testar o agente.',
-        foto_principal: null,
-        aceita_financiamento: false,
-        elegivel_mcmv: false,
-        condicoes_pagamento: 'Seguro-fiança ou caução',
-        destaque: false,
-        loteamento_slug: null,
-        atualizado_em: '2026-11-27T12:00:00-03:00',
-      },
-    ],
-  },
-};
+# Fase 6, etapa 3: o catálogo vem do SITE publicado (GET ${SITE_URL}/api/imoveis.json, contrato v1
+# em ARQUITETURA.md 4.2). O nó HTTP Request entrega o corpo como TEXTO em "corpo" (ou {error} se o
+# site falhou: onError segue pela saída normal); este bloco lê, confere a versão e, se algo deu
+# errado, a ferramenta devolve um erro claro em vez de lançar exceção ou inventar.
+# CATALOGO_URL só existe nos testes (servidor falso dentro do n8n descartável); no real vale o SITE_URL.
+URL_CATALOGO = (r"={{ ($env.CATALOGO_URL || '').trim() || "
+                r"(($env.SITE_URL || '').trim().replace(/\/$/, '') + '/api/imoveis.json') }}")
+TIMEOUT_CATALOGO_MS = 5000   # o JSON vem do cache da Cloudflare (~15 KB, < 0,5 s); 5 s já é falha
+TENTATIVAS_CATALOGO = 2      # 1 nova tentativa depois de 1 s: pior caso ~11 s, bem abaixo dos 90 s do modelo
+
+JS_LER_CATALOGO = r"""// ---- leitura do catálogo (gerado por n8n/gerar_workflows.py: o mesmo bloco em buscar_imoveis e ver_imovel) ----
+// Entrada: o item do nó "Catálogo do site" (HTTP Request, resposta como texto em "corpo").
+// Saída: { catalogo } ou { falha: motivo técnico }. NUNCA lança: falha vira resposta clara para a IA.
+function lerCatalogo(entrada) {
+  if (!entrada || typeof entrada !== 'object') return { falha: 'sem resposta do site' };
+  if (entrada.error) {
+    const e = entrada.error;
+    const m = typeof e === 'string' ? e : (e.message || e.description || JSON.stringify(e));
+    return { falha: 'site: ' + String(m).slice(0, 200) };
+  }
+  let c = entrada.corpo !== undefined ? entrada.corpo : entrada;
+  if (typeof c === 'string') {
+    try { c = JSON.parse(c); } catch (e) { return { falha: 'resposta do site não é JSON' }; }
+  }
+  if (!c || typeof c !== 'object') return { falha: 'resposta do site vazia' };
+  if (c.versao !== 1) return { falha: `versao ${JSON.stringify(c.versao ?? null)} no catálogo (esperado 1)` };
+  if (!Array.isArray(c.imoveis)) return { falha: 'catálogo sem a lista "imoveis"' };
+  return { catalogo: c };
+}
+// Resposta da ferramenta quando o catálogo não pôde ser lido. "erro" é um código fixo: a garantia
+// catalogo_pelo_codigo (nó "Resposta da IA") reconhece o campo catalogo_indisponivel.
+function catalogoIndisponivel(motivo) {
+  const site = String($env.SITE_URL || '').trim().replace(/\/$/, '');
+  return { json: {
+    erro: 'catalogo_indisponivel',
+    catalogo_indisponivel: true,
+    detalhe: motivo,
+    mensagem: 'Não consegui consultar o catálogo de imóveis agora (falha técnica do site). ' +
+      'NÃO cite nenhum imóvel, código, preço nem disponibilidade, nem de memória. ' +
+      'Diga ao cliente que não conseguiu consultar agora' +
+      (site ? ` e passe este link, onde ele vê todos os imóveis: ${site}` : '') +
+      '. Pode oferecer tentar de novo daqui a pouco.',
+    link_site: site || null,
+  } };
+}
+// ---- fim da leitura do catálogo ----
 """
 
 # Preço já formatado para a IA só repassar (achado d do reteste do v5: "R$ 185 000").
-# Padrão brasileiro: "R$ 185.000"; aluguel ganha "/mês"; sem preço = null.
+# Padrão brasileiro: "R$ 185.000"; aluguel ganha "/mês", temporada "/diária" (o preço de
+# temporada no site é por diária, ARQUITETURA.md 4.2); sem preço = null.
 JS_PRECO = r"""// ---- preço formatado (gerado por n8n/gerar_workflows.py: o mesmo bloco em buscar_imoveis e ver_imovel) ----
 function precoFormatado(i) {
   const n = Number(i?.preco);
   if (i?.preco === null || i?.preco === undefined || i?.preco === '' || !Number.isFinite(n) || n <= 0) return null;
   const v = 'R$ ' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return i.finalidade === 'aluguel' ? v + '/mês' : v;
+  return i.finalidade === 'aluguel' ? v + '/mês' : i.finalidade === 'temporada' ? v + '/diária' : v;
 }
 // ---- fim do preço formatado ----
 """
 
 JS_FILTRAR = r"""// FILTRAR IMÓVEIS: a busca é feita em CÓDIGO, não pela IA.
 // Comparar preço, quartos e cidade é trabalho exato; o LLM só escolhe os parâmetros.
-""" + JS_PRECO + r"""
+""" + JS_PRECO + JS_LER_CATALOGO + r"""
 const p = $('Chamado por outro workflow').item.json;   // parâmetros da busca
-const catalogo = $json;                                 // catálogo (fake hoje, site amanhã)
 
-// Se o formato mudar, falha ALTO em vez de responder com dados errados.
-if (catalogo.versao !== 1 || !Array.isArray(catalogo.imoveis)) {
-  throw new Error('Formato do catálogo inesperado (versao != 1). Não vou adivinhar.');
-}
+// Site fora do ar, timeout, resposta inválida ou versão diferente de 1: erro claro para a IA,
+// nunca resultado inventado nem exceção (exceção vira um texto técnico solto para o modelo).
+const lido = lerCatalogo($json);
+if (lido.falha) return catalogoIndisponivel(lido.falha);
+const catalogo = lido.catalogo;
 
 const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 // O lead fala "compra"; o site usa "venda". Traduzimos aqui, num lugar só.
 const FINALIDADE = { compra: 'venda', comprar: 'venda', venda: 'venda',
   aluguel: 'aluguel', alugar: 'aluguel', locacao: 'aluguel', temporada: 'temporada' };
-const TIPO = { casa: 'casa', apartamento: 'apartamento', apto: 'apartamento',
-  'casa de praia': 'casa_praia', casa_praia: 'casa_praia', lote: 'lote_loteamento',
-  terreno: 'lote_loteamento', lote_loteamento: 'lote_loteamento',
-  'ponto comercial': 'ponto_comercial', ponto_comercial: 'ponto_comercial',
-  sitio: 'sitio', chacara: 'sitio' };
+// Cada tipo do lead vira a LISTA de tipos do site em que buscar. "terreno" e "lote" buscam
+// os dois (terreno avulso e lote de loteamento): para o cliente é a mesma coisa. Só quem diz
+// "loteamento" explicitamente fica com lote_loteamento.
+const TERRENO = ['terreno', 'lote_loteamento'];
+const TIPO = { casa: ['casa'], apartamento: ['apartamento'], apto: ['apartamento'],
+  'casa de praia': ['casa_praia'], casa_praia: ['casa_praia'],
+  terreno: TERRENO, terrenos: TERRENO, lote: TERRENO, lotes: TERRENO,
+  loteamento: ['lote_loteamento'], lote_loteamento: ['lote_loteamento'],
+  'ponto comercial': ['ponto_comercial'], ponto_comercial: ['ponto_comercial'],
+  sitio: ['sitio'], chacara: ['sitio'] };
 
 const finalidade = p.finalidade ? FINALIDADE[norm(p.finalidade)] : null;
 if (p.finalidade && !finalidade) {
   return { json: { erro: 'finalidade inválida: use compra, aluguel ou temporada' } };
 }
-const tipo = p.tipo ? TIPO[norm(p.tipo)] : null;
-if (p.tipo && !tipo) {
-  return { json: { erro: 'tipo inválido: use casa, apartamento, casa de praia, lote, ponto comercial ou sitio' } };
+const tipos = p.tipo ? TIPO[norm(p.tipo)] : null;
+if (p.tipo && !tipos) {
+  return { json: { erro: 'tipo inválido: use casa, apartamento, casa de praia, terreno, lote, ponto comercial ou sitio' } };
 }
 const cidade = p.cidade ? norm(p.cidade) : null;
 const precoMax = Number(p.preco_max) > 0 ? Number(p.preco_max) : null;
@@ -271,7 +260,7 @@ const querFinanciamento = fin === 'financiamento' || fin.startsWith('financ');
 // Filtros "do bolso" (valor, quartos, pagamento) valem SEMPRE, inclusive para as alternativas:
 // sugerir algo fora do orçamento não ajuda ninguém.
 const disponiveis = catalogo.imoveis
-  .filter(i => i.status === 'disponivel')            // nunca oferece vendido/reservado
+  .filter(i => i.status === 'disponivel')            // nunca oferece vendido/reservado/alugado
   .filter(i => !precoMax || i.preco <= precoMax)
   .filter(i => !quartosMin || (i.quartos ?? 0) >= quartosMin)
   .filter(i => !querMcmv || i.elegivel_mcmv === true)
@@ -279,7 +268,7 @@ const disponiveis = catalogo.imoveis
 
 const encontrados = disponiveis
   .filter(i => !finalidade || i.finalidade === finalidade)
-  .filter(i => !tipo || i.tipo === tipo)
+  .filter(i => !tipos || tipos.includes(i.tipo))
   .filter(i => !cidade || norm(i.cidade) === cidade)
   .sort((a, b) => (b.destaque === true) - (a.destaque === true) || a.preco - b.preco);
 
@@ -289,6 +278,7 @@ const encontrados = disponiveis
 //  2) mesma finalidade na MESMA cidade, com OUTRO tipo (só se a pessoa disse a cidade).
 // Cada uma: cidade, tipo, finalidade (na língua do lead) e quantidade. Nada parecido = lista vazia.
 const ROTULO_TIPO = { casa_praia: 'casa de praia', lote_loteamento: 'lote', ponto_comercial: 'ponto comercial' };
+// "Outro tipo" = fora da lista pedida: quem pediu terreno não recebe "lote" como alternativa.
 const ROTULO_FIN = { venda: 'compra' };
 function agrupa(lista, motivo) {
   const g = new Map();
@@ -303,9 +293,9 @@ function agrupa(lista, motivo) {
 let alternativas = [];
 if (encontrados.length === 0) {
   const mesmaFin = disponiveis.filter(i => !finalidade || i.finalidade === finalidade);
-  const outraCidade = agrupa(mesmaFin.filter(i => (!tipo || i.tipo === tipo) && (!cidade || norm(i.cidade) !== cidade)), 'outra cidade');
-  const outroTipo = cidade && tipo
-    ? agrupa(mesmaFin.filter(i => norm(i.cidade) === cidade && i.tipo !== tipo), 'outro tipo na mesma cidade') : [];
+  const outraCidade = agrupa(mesmaFin.filter(i => (!tipos || tipos.includes(i.tipo)) && (!cidade || norm(i.cidade) !== cidade)), 'outra cidade');
+  const outroTipo = cidade && tipos
+    ? agrupa(mesmaFin.filter(i => norm(i.cidade) === cidade && !tipos.includes(i.tipo)), 'outro tipo na mesma cidade') : [];
   alternativas = [...outraCidade, ...outroTipo].slice(0, 3);
 }
 
@@ -330,7 +320,7 @@ const resumo = i => ({
 return {
   json: {
     fonte: catalogo.fonte ?? 'site',
-    filtros_aplicados: { finalidade, tipo, cidade: p.cidade ?? null, preco_max: precoMax,
+    filtros_aplicados: { finalidade, tipo: tipos, cidade: p.cidade ?? null, preco_max: precoMax,
       quartos_min: quartosMin, financiamento: querMcmv ? 'mcmv' : querFinanciamento ? 'financiamento' : null },
     total_encontrado: encontrados.length,
     resultados: encontrados.slice(0, 5).map(resumo),
@@ -341,19 +331,22 @@ return {
 };
 """
 
-JS_CASOS_TOOL = r"""// Casos de teste da ferramenta buscar_imoveis (catálogo FAKE com 2 imóveis).
+JS_CASOS_TOOL = r"""// Casos de teste da ferramenta buscar_imoveis no CATÁLOGO REAL (fase 6, etapa 3).
+// No n8n descartável, o catálogo vem de uma CÓPIA FIXA (testes/fixtures/imoveis-v1.json, servida
+// por um servidor falso dentro do container): os resultados não mudam quando o site muda.
+// Disponíveis: 10 (TF-0098 vendido e TF-0171 reservado ficam de fora). Ordem: destaque, depois preço.
 const c = (caso, descricao, esperado, params) => ({ json: { caso, descricao, esperado, ...params } });
 return [
-  c('T1', 'sem filtros',                       ['FAKE-0001', 'FAKE-0002'], {}),
-  c('T2', 'compra',                            ['FAKE-0001'], { finalidade: 'compra' }),
-  c('T3', 'aluguel em Belém',                  ['FAKE-0002'], { finalidade: 'aluguel', cidade: 'Belém' }),
-  c('T4', 'compra MCMV até 200 mil, Bragança', ['FAKE-0001'], { finalidade: 'compra', financiamento: 'mcmv', preco_max: 200000, cidade: 'Bragança' }),
-  c('T5', 'compra até 150 mil',                [],            { finalidade: 'compra', preco_max: 150000 }),
-  c('T6', 'temporada',                         [],            { finalidade: 'temporada' }),
-  c('T7', 'cidade sem acento ("braganca")',    ['FAKE-0001'], { cidade: 'braganca' }),
-  c('T8', 'aluguel com 3+ quartos',            [],            { finalidade: 'aluguel', quartos_min: 3 }),
-  c('T9', 'aluguel exigindo financiamento',    [],            { finalidade: 'aluguel', financiamento: 'financiamento' }),
-  c('T10', 'finalidade inválida ("permuta")',  'erro',        { finalidade: 'permuta' }),
+  c('T1', 'casa à venda em Bragança até 400 mil',  ['TF-0142'], { finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 400000 }),
+  c('T2', 'MCMV em Castanhal',                      ['TF-0131'], { finalidade: 'compra', financiamento: 'mcmv', cidade: 'Castanhal' }),
+  c('T3', 'aluguel em Belém',                       ['TF-0163'], { finalidade: 'aluguel', cidade: 'Belém' }),
+  c('T4', 'temporada em Salinópolis',               ['TF-0150'], { finalidade: 'temporada', cidade: 'Salinópolis' }),
+  c('T5', 'casa em Bragança até 200 mil (vazia)',   [],          { finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 200000 }),
+  c('T6', 'terreno em Bragança: lote entra, reservado não', ['TF-0170'], { tipo: 'terreno', cidade: 'Bragança' }),
+  c('T7', 'cidade sem acento ("braganca"), aluguel', ['TF-0156', 'TF-0109'], { finalidade: 'aluguel', cidade: 'braganca' }),
+  c('T8', 'compra em Capanema (só o vendido): vazia', [],         { finalidade: 'compra', cidade: 'Capanema' }),
+  c('T9', 'aluguel exigindo financiamento',         [],          { finalidade: 'aluguel', financiamento: 'financiamento' }),
+  c('T10', 'finalidade inválida ("permuta")',       'erro',      { finalidade: 'permuta' }),
 ];
 """
 
@@ -372,24 +365,59 @@ return casos.map((c, i) => {
 });
 """
 
+JS_CASO_FALHA_BUSCA = r"""return [{ json: { finalidade: 'compra', cidade: 'Bragança' } }];"""
+JS_CASO_FALHA_VER = r"""return [{ json: { codigo: 'TF-0142' } }];"""
+JS_CONFERIR_FALHA = r"""// Com o catálogo fora do ar (ou inválido), as DUAS ferramentas devem devolver
+// catalogo_indisponivel, sem nenhum imóvel. O shell compara "situacao" com o esperado do modo.
+const b = $('Chamar buscar_imoveis').first().json;
+const v = $input.first().json;
+const sit = r => r.catalogo_indisponivel === true ? 'indisponivel'
+  : (Array.isArray(r.resultados) && r.resultados.length) || r.imovel ? 'ok' : 'outro';
+return [{ json: {
+  situacao: sit(b) + '|' + sit(v),
+  sem_imovel: !(b.resultados || []).length && !v.imovel,
+  link: b.link_site || '',
+  detalhe: (b.detalhe || '') + ' / ' + (v.detalhe || ''),
+} }];
+"""
+
 JS_VER_IMOVEL = r"""// VER IMÓVEL: detalhes de UM imóvel pelo código. Também é código, não IA.
-""" + JS_PRECO + r"""
+""" + JS_PRECO + JS_LER_CATALOGO + r"""
 const p = $('Chamado por outro workflow').item.json;
-const catalogo = $json;
-if (catalogo.versao !== 1 || !Array.isArray(catalogo.imoveis)) {
-  throw new Error('Formato do catálogo inesperado (versao != 1). Não vou adivinhar.');
-}
+const lido = lerCatalogo($json);
+if (lido.falha) return catalogoIndisponivel(lido.falha);
+const catalogo = lido.catalogo;
 const codigo = String(p.codigo ?? '').trim().toUpperCase();
-if (!codigo) return { json: { erro: 'informe o código do imóvel (ex.: TF-0001)' } };
+if (!codigo) return { json: { erro: 'informe o código do imóvel (ex.: TF-0131)' } };
 const i = catalogo.imoveis.find(x => String(x.codigo).toUpperCase() === codigo);
 if (!i) return { json: { erro: `imóvel ${codigo} não encontrado no catálogo` } };
-// Tudo menos coordenadas e campos internos. Vendido/reservado volta com o status,
+// VAGAS em frase pronta (fase 6): "vagas: 2" + "Garagem coberta" levou a IA a dizer "2 vagas
+// cobertas" sem saber. vagas_cobertas = 0 quer dizer "o anúncio não diz", NÃO "descoberta".
+function vagasResumo(i) {
+  const v = Math.max(0, Math.round(Number(i.vagas) || 0));
+  const c = Math.min(v, Math.max(0, Math.round(Number(i.vagas_cobertas) || 0)));
+  if (v === 0) return 'o anúncio não informa vaga de garagem';
+  const qtd = v === 1 ? '1 vaga' : `${v} vagas`;
+  if (c === v) return v === 1 ? '1 vaga, coberta' : `${qtd}, as ${v} cobertas`;
+  if (c === 0) return `${qtd} (o anúncio não diz se ${v === 1 ? 'é coberta' : 'são cobertas'})`;
+  return `${qtd}, ${c === 1 ? '1 coberta' : c + ' cobertas'} (o anúncio não diz se ${v - c === 1 ? 'a outra é coberta' : 'as outras são cobertas'})`;
+}
+// Status diferente de disponível: frase por status, para a IA explicar e oferecer parecidos.
+const AVISO_STATUS = {
+  vendido: 'Este imóvel já foi vendido.',
+  reservado: 'Este imóvel está reservado para outro cliente.',
+  alugado: 'Este imóvel já está alugado (tem inquilino).',
+};
+// Tudo menos coordenadas e campos internos. Vendido/reservado/alugado volta com o status,
 // para o agente explicar e oferecer parecidos.
 const { lat, lng, loteamento_slug, ...detalhes } = i;
 return { json: {
   fonte: catalogo.fonte ?? 'site',
-  imovel: { ...detalhes, preco_formatado: precoFormatado(i) },
-  aviso: i.status !== 'disponivel' ? `Este imóvel está ${i.status}. Não ofereça como disponível.` : null,
+  imovel: { ...detalhes, preco_formatado: precoFormatado(i), vagas_resumo: vagasResumo(i) },
+  aviso: i.status !== 'disponivel'
+    ? (AVISO_STATUS[i.status] ?? `Este imóvel está ${i.status}.`) +
+      ' Não ofereça como disponível: diga isso ao cliente e ofereça buscar parecidos.'
+    : null,
 } };
 """
 
@@ -405,7 +433,7 @@ def gatilho_sub(campos):
         "inputSource": "workflowInputs",
         "workflowInputs": {"values": [{"name": n, "type": t} for n, t in campos]}})
 
-def call_tool(name, pos):
+def call_tool(name, pos, wf_id=WF_TOOL, wf_name=NOME_BUSCAR):
     """Execute Workflow v1.4 no modo recomendado ("Run once with all items").
     Os nós Code da ferramenta rodam "uma vez por item", então mandar todos os
     itens numa execução só devolve um resultado por item, na mesma ordem.
@@ -413,8 +441,8 @@ def call_tool(name, pos):
     campos que declarou."""
     return node(name, "n8n-nodes-base.executeWorkflow", 1.4, pos, {
         "source": "database",
-        "workflowId": {"__rl": True, "value": WF_TOOL, "mode": "id",
-                       "cachedResultName": "TF | tool buscar_imoveis (FAKE)"},
+        "workflowId": {"__rl": True, "value": wf_id, "mode": "id",
+                       "cachedResultName": wf_name},
         "workflowInputs": {"mappingMode": "defineBelow", "value": {},
                            "matchingColumns": [], "schema": [],
                            "attemptToConvertTypes": False, "convertFieldsToString": True},
@@ -488,7 +516,7 @@ def ferramenta(name, wf_id, wf_name, pos, descricao, campos, fixos=()):
                            "schema": schema, "attemptToConvertTypes": False,
                            "convertFieldsToString": False}})
 
-PROMPT_VERSAO = "sistema-v9.md"
+PROMPT_VERSAO = "sistema-v9.1.md"
 
 # Cada marcador do arquivo de prompt vira uma expressão do n8n.
 # (O teste testes/prompt.test.js desfaz essa troca e compara com o arquivo, palavra por palavra.)
@@ -676,6 +704,34 @@ const siteUrl = String($env.SITE_URL || '').trim().replace(/\/$/, '');
 if (buscaVazia && !buscaAchou && texto && siteUrl && !texto.includes(siteUrl)) {
   texto += '\n\nVocê pode ver todas as opções no site: ' + siteUrl;
   marcas.push('link_pelo_codigo');
+}
+// GARANTIA DO CATÁLOGO FORA DO AR (fase 6, etapa 3). Se buscar_imoveis/ver_imovel voltou
+// catalogo_indisponivel e NENHUMA consulta ao catálogo deu certo neste turno:
+//  - texto que cita código de imóvel (XX-0000) ou preço ("R$"), ou texto vazio -> troca INTEIRO pela
+//    frase fixa: com o site fora, qualquer imóvel, preço ou "ainda disponível" seria memória ou invenção;
+//  - senão, só garante o link do site no fim.
+// Limite conhecido: "Sim, ainda está disponível!" sem código nem preço passa; contra isso existe a
+// mensagem da própria ferramenta ("não afirme nada sobre o imóvel").
+let catFalhou = false, catOk = false;
+for (const p of passos) {
+  if (p.action?.tool !== 'buscar_imoveis' && p.action?.tool !== 'ver_imovel') continue;
+  const r = lerObs(p.observation);
+  if (r && r.catalogo_indisponivel === true) catFalhou = true;
+  else if (r && !r.erro) catOk = true;
+}
+if (catFalhou && !catOk) {
+  marcas.push('catalogo_indisponivel');
+  const CITA_IMOVEL = /\b[A-Z]{2,10}[‐-―−﹣－-]\d{3,6}\b|R\$/;
+  const FRASE_CATALOGO = 'Não consegui consultar nosso catálogo agora.' +
+    (siteUrl ? ` Você pode ver todos os imóveis no site: ${siteUrl}` : '') +
+    (siteUrl ? '\n\nSe quiser' : ' Se quiser') + ', me conta o que procura que eu tento de novo daqui a pouco.';
+  if (!texto || CITA_IMOVEL.test(texto)) {
+    texto = FRASE_CATALOGO;
+    marcas.push('catalogo_pelo_codigo');
+  } else if (siteUrl && !texto.includes(siteUrl)) {
+    texto += '\n\nVocê pode ver todos os imóveis no site: ' + siteUrl;
+    marcas.push('catalogo_pelo_codigo');
+  }
 }
 // Três situações, separadas de propósito:
 //  - a leitura do "Decidir caminho" falhou -> 'nao_sei': não acrescenta (melhor calar do que repetir);
@@ -1048,7 +1104,7 @@ let interesse = '';
 if (tem(p.imovel_interesse)) {
   interesse = String(p.imovel_interesse).trim().toUpperCase();
   if (!/^[A-Z]{2,10}-\d{1,6}$/.test(interesse)) {
-    return erro('imovel_interesse: código inválido. Use o código exatamente como veio da busca (ex.: FAKE-0001)');
+    return erro('imovel_interesse: código inválido. Use o código exatamente como veio da busca (ex.: TF-0131)');
   }
 }
 return { json: {
@@ -1451,34 +1507,36 @@ main_nodes = [
         # MEMORY_WINDOW conta MENSAGENS; o nó conta TROCAS (pergunta + resposta). 15 -> 8 trocas.
         "contextWindowLength": "={{ Math.ceil((Number($env.MEMORY_WINDOW) || 15) / 2) }}"},
         credentials=CRED_PG),
-    ferramenta("buscar_imoveis", WF_TOOL, "TF | tool buscar_imoveis (FAKE)", [3620, 640],
+    ferramenta("buscar_imoveis", WF_TOOL, NOME_BUSCAR, [3620, 640],
         "Busca imóveis DISPONÍVEIS no catálogo da Terra Firme. Use sempre antes de falar de qualquer "
         "imóvel. Preencha só o que a pessoa já disse; deixe vazio o que não sabe. Devolve até 5 imóveis "
         "resumidos (código, título, preço, bairro, cidade, link) ou um campo erro explicando o valor inválido. "
-        "Se não achar nada, devolve em alternativas só opções que existem no catálogo (cidade, tipo, quantidade).",
+        "Se não achar nada, devolve em alternativas só opções que existem no catálogo (cidade, tipo, quantidade). "
+        "Se voltar catalogo_indisponivel, o site não respondeu: siga a mensagem e não cite nenhum imóvel.",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se a pessoa ainda não disse.", ""),
-         ("tipo", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
+         ("tipo", "string", "casa, apartamento, casa de praia, terreno, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
          ("cidade", "string", "Uma de: Belém, Bragança, Capanema, Castanhal, Salinópolis. Vazio se não disse.", ""),
          ("preco_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000). 0 se não disse.", 0),
          ("quartos_min", "number", "Mínimo de quartos. 0 se não disse.", 0),
          ("financiamento", "string", "mcmv (Minha Casa Minha Vida) ou financiamento, só se a pessoa pediu. Vazio caso contrário.", "")]),
-    ferramenta("ver_imovel", WF_VER, "TF | tool ver_imovel (FAKE)", [3760, 640],
-        "Mostra os detalhes completos de UM imóvel pelo código (ex.: FAKE-0001), incluindo características, "
-        "condições de pagamento e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado ou perguntar se ele ainda está disponível.",
-        [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: FAKE-0001).")]),
+    ferramenta("ver_imovel", WF_VER, NOME_VER, [3760, 640],
+        "Mostra os detalhes completos de UM imóvel pelo código (ex.: TF-0131), incluindo características, "
+        "condições de pagamento, vagas (use vagas_resumo) e status. Use quando a pessoa quiser saber mais de um imóvel já mostrado ou perguntar se ele ainda está disponível. "
+        "Se voltar catalogo_indisponivel, o site não respondeu: siga a mensagem e não afirme nada sobre o imóvel.",
+        [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: TF-0131).")]),
     ferramenta("atualizar_lead", WF_ATUALIZAR, NOME_ATUALIZAR, [3900, 640],
         "Salva no perfil do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
         "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
         "saber, ou um campo erro explicando o valor inválido. O que falta saber é para refinar depois: se "
         "ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora.", ""),
-         ("tipo_imovel", "string", "casa, apartamento, casa de praia, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
+         ("tipo_imovel", "string", "casa, apartamento, casa de praia, terreno, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
          ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse.", ""),
          ("valor_min", "number", "Valor mínimo em reais, número inteiro. 0 se não disse.", 0),
          ("valor_max", "number", "Valor máximo em reais, número inteiro (200 mil = 200000; 2 mil por mês = 2000). 0 se não disse.", 0),
          ("financiamento", "string", "a_vista, financiamento, mcmv (Minha Casa Minha Vida), consorcio ou nao_sabe. Vazio se não disse.", ""),
          ("prazo", "string", "Código interno, nunca mostre ao cliente: imediato, ate_3_meses, 3_a_6_meses, mais_6_meses ou sem_prazo. Vazio se não disse.", ""),
-         ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: FAKE-0001). Vazio se nenhum.", ""),
+         ("imovel_interesse", "string", "Código do imóvel em que a pessoa mostrou interesse (ex.: TF-0131). Vazio se nenhum.", ""),
          ("quer_alerta", "boolean", "true só se a pessoa ACEITOU deixar anotado para a equipe chamar quando surgir algo. Senão false.", False)],
         fixos=[("telefone", "={{ $json.telefone }}")]),
     ferramenta("pedir_humano", WF_PEDIR, NOME_PEDIR, [4040, 640],
@@ -1509,7 +1567,8 @@ main_nodes = [
                    "No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n"
                    "**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n"
                    "**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n"
-                   "Prompt: `prompts/sistema-v5.md`. Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
+                   "**Imóveis:** catálogo do site (`/api/imoveis.json`), lido nas ferramentas buscar_imoveis e ver_imovel.\n"
+                   "Prompt: `prompts/` (ver PROMPT_VERSAO no gerador). Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
 main = {
     "id": WF_MAIN, "name": "Agente Terra Firme - v1", "active": False,
@@ -1567,41 +1626,48 @@ main = {
 }
 
 # ---------------------------------------------------------------- ferramentas
+def catalogo_site(pos):
+    """HTTP Request do catálogo. Resposta como TEXTO (o código lê o JSON: HTML ou corpo cortado viram
+    erro tratado). onError segue pela saída normal: fora do ar/timeout/4xx/5xx chegam como {error}."""
+    return node("Catálogo do site", "n8n-nodes-base.httpRequest", 4.2, pos, {
+        "method": "GET", "url": URL_CATALOGO,
+        "options": {"timeout": TIMEOUT_CATALOGO_MS,
+                    "response": {"response": {"responseFormat": "text", "outputPropertyName": "corpo"}}}},
+        retryOnFail=True, maxTries=TENTATIVAS_CATALOGO, waitBetweenTries=1000,
+        onError="continueRegularOutput")
+
 tool = {
-    "id": WF_TOOL, "name": "TF | tool buscar_imoveis (FAKE)", "active": False,
+    "id": WF_TOOL, "name": NOME_BUSCAR, "active": False,
     "settings": SETTINGS, "pinData": {},
     "nodes": [
         gatilho_sub(CAMPOS_BUSCA),
-        node("Catálogo FAKE (2 imóveis)", "n8n-nodes-base.code", 2, [240, 0],
-             {"mode": "runOnceForEachItem", "jsCode": JS_CATALOGO_FAKE}),
+        catalogo_site([240, 0]),
         node("Filtrar imóveis", "n8n-nodes-base.code", 2, [480, 0],
              {"mode": "runOnceForEachItem", "jsCode": JS_FILTRAR}),
     ],
     "connections": link(
-        ("Chamado por outro workflow", "Catálogo FAKE (2 imóveis)", 0),
-        ("Catálogo FAKE (2 imóveis)", "Filtrar imóveis", 0),
+        ("Chamado por outro workflow", "Catálogo do site", 0),
+        ("Catálogo do site", "Filtrar imóveis", 0),
     ),
 }
 
 ver = {
-    "id": WF_VER, "name": "TF | tool ver_imovel (FAKE)", "active": False,
+    "id": WF_VER, "name": NOME_VER, "active": False,
     "settings": SETTINGS, "pinData": {},
     "nodes": [
         gatilho_sub(CAMPOS_VER),
-        # MESMO código de catálogo da busca: quando virar HTTP Request, troca nos dois.
-        node("Catálogo FAKE (2 imóveis)", "n8n-nodes-base.code", 2, [240, 0],
-             {"mode": "runOnceForEachItem", "jsCode": JS_CATALOGO_FAKE}),
+        catalogo_site([240, 0]),   # o MESMO nó da busca (mesma URL, timeout e tratamento)
         node("Detalhar imóvel", "n8n-nodes-base.code", 2, [480, 0],
              {"mode": "runOnceForEachItem", "jsCode": JS_VER_IMOVEL}),
     ],
     "connections": link(
-        ("Chamado por outro workflow", "Catálogo FAKE (2 imóveis)", 0),
-        ("Catálogo FAKE (2 imóveis)", "Detalhar imóvel", 0),
+        ("Chamado por outro workflow", "Catálogo do site", 0),
+        ("Catálogo do site", "Detalhar imóvel", 0),
     ),
 }
 
 tooltest = {
-    "id": WF_TOOLTEST, "name": "TF | testes buscar_imoveis (FAKE)", "active": False,
+    "id": WF_TOOLTEST, "name": "TF | testes buscar_imoveis", "active": False,
     "settings": SETTINGS, "pinData": {},
     "nodes": [
         node("Rodar testes", "n8n-nodes-base.manualTrigger", 1, [0, 0], {}),
@@ -1613,6 +1679,28 @@ tooltest = {
         ("Rodar testes", "Casos de teste", 0),
         ("Casos de teste", "Chamar buscar_imoveis", 0),
         ("Chamar buscar_imoveis", "Conferir", 0),
+    ),
+}
+
+# Catálogo fora do ar: roda uma busca e um ver_imovel e diz o que voltou. O rodar-testes-fase5.sh
+# troca o modo do servidor falso (fora, 500, html, v2, lento) e roda este workflow em cada um.
+testecat = {
+    "id": WF_TESTECAT, "name": "TF | testes catálogo fora do ar", "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        node("Rodar testes", "n8n-nodes-base.manualTrigger", 1, [0, 0], {}),
+        node("Caso busca", "n8n-nodes-base.code", 2, [220, 0], {"jsCode": JS_CASO_FALHA_BUSCA}),
+        call_tool("Chamar buscar_imoveis", [440, 0]),
+        node("Caso ver_imovel", "n8n-nodes-base.code", 2, [660, 0], {"jsCode": JS_CASO_FALHA_VER}),
+        call_tool("Chamar ver_imovel", [880, 0], WF_VER, NOME_VER),
+        node("Conferir", "n8n-nodes-base.code", 2, [1100, 0], {"jsCode": JS_CONFERIR_FALHA}),
+    ],
+    "connections": link(
+        ("Rodar testes", "Caso busca", 0),
+        ("Caso busca", "Chamar buscar_imoveis", 0),
+        ("Chamar buscar_imoveis", "Caso ver_imovel", 0),
+        ("Caso ver_imovel", "Chamar ver_imovel", 0),
+        ("Chamar ver_imovel", "Conferir", 0),
     ),
 }
 
@@ -1724,9 +1812,10 @@ testes5 = {
 }
 
 for fname, wf in [("agente-terra-firme-v1.json", main),
-                  ("tool-buscar-imoveis-fake.json", tool),
-                  ("tool-ver-imovel-fake.json", ver),
-                  ("testes-buscar-imoveis-fake.json", tooltest),
+                  ("tool-buscar-imoveis.json", tool),
+                  ("tool-ver-imovel.json", ver),
+                  ("testes-buscar-imoveis.json", tooltest),
+                  ("testes-catalogo.json", testecat),
                   ("tool-atualizar-lead.json", atualizar),
                   ("tool-pedir-humano.json", pedir),
                   ("notificar-admin.json", notificar),

@@ -1,164 +1,234 @@
-// Teste de unidade da ferramenta buscar_imoveis (catálogo FAKE).
-// Roda o código EXATO dos nós Code que está nos JSONs do n8n, fora do n8n,
-// simulando $json, $env e $('Nó').
+// Teste de unidade das ferramentas buscar_imoveis e ver_imovel, com o CATÁLOGO REAL do site
+// numa cópia FIXA (testes/fixtures/imoveis-v1.json): sem internet, e os resultados não mudam
+// quando o site muda. Roda o código EXATO dos nós Code que está nos JSONs do n8n, fora do n8n,
+// simulando $json (a saída do nó HTTP "Catálogo do site"), $env e $('Nó').
 //
 // Uso (na raiz do repo):  node testes/tool-buscar-imoveis.test.js
 //
-// Por que existe: no n8n 2.x, uma sub-workflow só pode ser chamada fora do modo
-// manual se estiver PUBLICADA. Este teste valida a lógica sem publicar nada.
+// Para atualizar a cópia fixa (só quando o site mudar de propósito): baixar
+// ${SITE_URL}/api/imoveis.json para testes/fixtures/imoveis-v1.json e rever os esperados abaixo.
 const fs = require('fs');
 const path = require('path');
 
 const wf = f => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'n8n', 'workflows', f), 'utf8'));
-const code = (w, nome) => w.nodes.find(n => n.name === nome).parameters.jsCode;
+const code = (w, nome) => {
+  const n = w.nodes.find(x => x.name === nome);
+  if (!n) throw new Error(`nó "${nome}" não existe em ${w.name}`);
+  return n.parameters.jsCode;
+};
 
-const tool = wf('tool-buscar-imoveis-fake.json');
-const testes = wf('testes-buscar-imoveis-fake.json');
+const tool = wf('tool-buscar-imoveis.json');
+const ver = wf('tool-ver-imovel.json');
+const testes = wf('testes-buscar-imoveis.json');
 
-const $env = { SITE_URL: 'https://imobiliaria.selucia.workers.dev' };
+const SITE = 'https://imobiliaria.selucia.workers.dev';
+const $env = { SITE_URL: SITE };
 const rodar = (js, ctx) => new Function(...Object.keys(ctx), js)(...Object.values(ctx));
 
-const catalogo = rodar(code(tool, 'Catálogo FAKE (2 imóveis)'), { $env, $json: {} }).json;
-const casos = rodar(code(testes, 'Casos de teste'), { $env }).map(c => c.json);
+// O que o nó HTTP entrega: o corpo como TEXTO em "corpo" (responseFormat text).
+const FIXO = fs.readFileSync(path.join(__dirname, 'fixtures', 'imoveis-v1.json'), 'utf8');
+const real = JSON.parse(FIXO);
+const http = cat => ({ corpo: typeof cat === 'string' ? cat : JSON.stringify(cat) });
+const SITE_OK = http(FIXO);
 
 let falhas = 0;
-const linhas = casos.map(c => {
-  const $ = () => ({ item: { json: c } });            // $('Chamado por outro workflow').item.json
-  const r = rodar(code(tool, 'Filtrar imóveis'), { $env, $json: catalogo, $ }).json;
-  const obtido = r.erro ? 'erro' : r.resultados.map(x => x.codigo);
+const tabela = casos => console.table(casos.map(([caso, descricao, f, ok]) => {
+  let r, passou;
+  try { r = f(); passou = ok(r) === true; } catch (e) { r = 'EXCEÇÃO: ' + e.message; passou = false; }
+  if (!passou) { falhas++; console.log(caso, 'obtido:', JSON.stringify(r).slice(0, 400)); }
+  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
+}));
+
+const buscarEm = (entrada, params, env = $env) =>
+  rodar(code(tool, 'Filtrar imóveis'), { $env: env, $json: entrada, $: () => ({ item: { json: params } }) }).json;
+const buscar = (params, env) => buscarEm(SITE_OK, params, env);
+const verEm = (entrada, codigo, env = $env) =>
+  rodar(code(ver, 'Detalhar imóvel'), { $env: env, $json: entrada, $: () => ({ item: { json: { codigo } } }) }).json;
+const verCod = codigo => verEm(SITE_OK, codigo);
+const cods = r => (r.resultados || []).map(x => x.codigo);
+
+// ---- a cópia fixa é o que os esperados supõem ----
+tabela([
+  ['D1', 'cópia fixa: versao 1, 12 imóveis', () => real, r => r.versao === 1 && r.imoveis.length === 12],
+  ['D2', 'cópia fixa: TF-0098 vendido e TF-0171 reservado', () => real,
+    r => r.imoveis.find(i => i.codigo === 'TF-0098').status === 'vendido' && r.imoveis.find(i => i.codigo === 'TF-0171').status === 'reservado'],
+]);
+
+// ---- T1–T10: os MESMOS casos do workflow de testes do n8n ----
+const casos = rodar(code(testes, 'Casos de teste'), { $env }).map(c => c.json);
+console.table(casos.map(c => {
+  const r = buscarEm(SITE_OK, c);
+  const obtido = r.erro ? 'erro' : cods(r);
   const ok = JSON.stringify(obtido) === JSON.stringify(c.esperado);
   if (!ok) falhas++;
   return { caso: c.caso, descricao: c.descricao, esperado: JSON.stringify(c.esperado),
            obtido: JSON.stringify(obtido), resultado: ok ? 'PASSOU' : 'FALHOU' };
-});
-console.table(linhas);
-
-// Garantia extra: catálogo com formato errado deve FALHAR ALTO, não responder.
-try {
-  rodar(code(tool, 'Filtrar imóveis'), { $env, $json: { versao: 2, imoveis: [] }, $: () => ({ item: { json: {} } }) });
-  console.log('FALHOU: catálogo versao 2 deveria lançar erro'); falhas++;
-} catch (e) { console.log('PASSOU: catálogo com formato inesperado lança erro →', e.message); }
-
-// Garantia: busca vazia devolve o link do site pronto na "mensagem" (para a IA repassar).
-const buscar = (params, env = $env) => rodar(code(tool, 'Filtrar imóveis'), { $env: env, $json: catalogo, $: () => ({ item: { json: params } }) }).json;
-const casosLink = [
-  ['L1', 'busca vazia: mensagem e link_site trazem o SITE_URL',
-    () => buscar({ finalidade: 'temporada' }), r => r.total_encontrado === 0 && r.mensagem.includes('https://imobiliaria.selucia.workers.dev') && r.link_site === 'https://imobiliaria.selucia.workers.dev'],
-  ['L2', 'SITE_URL com barra no fim: link sem a barra',
-    () => buscar({ finalidade: 'temporada' }, { SITE_URL: 'https://x.dev/' }), r => r.mensagem.includes('catálogo completo: https://x.dev ') && r.link_site === 'https://x.dev'],
-  ['L3', 'SITE_URL vazio: sem link inventado',
-    () => buscar({ finalidade: 'temporada' }, { SITE_URL: '' }), r => !/https?:/.test(r.mensagem) && r.link_site === null],
-  ['L4', 'com resultado: sem mensagem nem link_site', () => buscar({ finalidade: 'compra' }), r => r.mensagem === null && r.link_site === null],
-];
-console.table(casosLink.map(([caso, descricao, f, ok]) => {
-  const passou = ok(f());
-  if (!passou) falhas++;
-  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
 }));
 
-// Busca vazia devolve "alternativas": só o que EXISTE no catálogo (msg 9 do roteiro da fase 5:
-// a IA sugeriu Capanema, Castanhal, casa de praia e lote, que não existem no catálogo FAKE).
+// ---- catálogo fora do ar ou inválido: erro claro, sem imóvel, sem exceção ----
+const FALHAS_SITE = [
+  ['F1', 'site fora do ar (conexão recusada)', { error: { message: 'connect ECONNREFUSED 104.21.0.1:443' } }, /ECONNREFUSED/],
+  ['F2', 'timeout', { error: { message: 'timeout of 5000ms exceeded' } }, /timeout/],
+  ['F3', 'HTTP 500', { error: { message: '500 - "Internal Server Error"' } }, /500/],
+  ['F4', 'erro como texto solto', { error: 'socket hang up' }, /socket hang up/],
+  ['F5', 'HTML no lugar do JSON', http('<!DOCTYPE html><html><body>Não encontrado</body></html>'), /não é JSON/],
+  ['F6', 'versão errada (2)', http({ ...real, versao: 2 }), /versao 2/],
+  ['F7', 'sem versão', http({ imoveis: real.imoveis }), /versao null/],
+  ['F8', 'versão 1 sem a lista de imóveis', http({ versao: 1, total: 0 }), /imoveis/],
+  ['F9', 'corpo vazio', { corpo: '' }, /não é JSON/],
+  ['F10', 'nada (item vazio)', null, /sem resposta/],
+];
+const indisponivel = (r, re) => r.erro === 'catalogo_indisponivel' && r.catalogo_indisponivel === true &&
+  re.test(r.detalhe) && !r.resultados && !r.imovel && r.link_site === SITE &&
+  r.mensagem.includes(SITE) && /NÃO cite nenhum imóvel/.test(r.mensagem);
+tabela(FALHAS_SITE.flatMap(([caso, descricao, entrada, re]) => [
+  [caso + 'b', 'buscar_imoveis: ' + descricao, () => buscarEm(entrada, { finalidade: 'compra' }), r => indisponivel(r, re)],
+  [caso + 'v', 'ver_imovel: ' + descricao, () => verEm(entrada, 'TF-0142'), r => indisponivel(r, re)],
+]));
+tabela([
+  ['F11', 'sem SITE_URL: erro claro sem link inventado', () => buscarEm({ error: { message: 'x' } }, {}, { SITE_URL: '' }),
+    r => r.catalogo_indisponivel === true && r.link_site === null && !/https?:/.test(r.mensagem)],
+  ['F12', 'corpo já em objeto (resposta autodetectada) também é aceito', () => buscarEm({ corpo: real }, { finalidade: 'temporada' }),
+    r => JSON.stringify(cods(r)) === '["TF-0150"]'],
+]);
+
+// ---- terreno / lote (um terreno AVULSO montado só para o teste: o site ainda não tem) ----
+const comTerreno = http({ ...real, imoveis: [...real.imoveis,
+  { codigo: 'X-T1', finalidade: 'venda', tipo: 'terreno', status: 'disponivel', cidade: 'Bragança', preco: 50000, quartos: 0, destaque: false },
+  { codigo: 'X-T2', finalidade: 'venda', tipo: 'terreno', status: 'vendido', cidade: 'Bragança', preco: 40000, quartos: 0, destaque: false }] });
 const alt = r => JSON.stringify(r.alternativas);
-// Catálogo maior, só para testar agrupamento, limite de 3 e status.
-const im = (codigo, finalidade, tipo, cidade, preco, status = 'disponivel') =>
-  ({ codigo, finalidade, tipo, cidade, preco, status, quartos: 2, elegivel_mcmv: false, aceita_financiamento: true });
-const grande = { versao: 1, fonte: 'FAKE', imoveis: [
-  im('X-1', 'aluguel', 'apartamento', 'Belém', 2000), im('X-2', 'aluguel', 'apartamento', 'Belém', 2100),
-  im('X-3', 'aluguel', 'apartamento', 'Castanhal', 1500), im('X-4', 'aluguel', 'apartamento', 'Capanema', 1200),
-  im('X-5', 'aluguel', 'apartamento', 'Bragança', 1300, 'reservado'),
-  im('X-6', 'aluguel', 'casa_praia', 'Salinópolis', 3000), im('X-7', 'venda', 'apartamento', 'Salinópolis', 300000) ] };
-const buscarEm = (cat, params) => rodar(code(tool, 'Filtrar imóveis'), { $env, $json: cat, $: () => ({ item: { json: params } }) }).json;
-const casosAlt = [
-  ['AL1', 'apto p/ alugar em Salinópolis (caso da msg 9): só Belém, que existe',
-    () => buscar({ finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }),
-    r => alt(r) === '[{"cidade":"Belém","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"}]' &&
-         /SÓ as que estão em "alternativas"/.test(r.mensagem)],
-  ['AL2', 'compra de casa em Salinópolis → casa à venda em Bragança (finalidade na língua do lead)',
-    () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Salinópolis' }),
-    r => alt(r) === '[{"cidade":"Bragança","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outra cidade"}]'],
-  ['AL3', 'compra de apto em Bragança → outro tipo na mesma cidade (casa)',
-    () => buscar({ finalidade: 'compra', tipo: 'apartamento', cidade: 'Bragança' }),
-    r => alt(r) === '[{"cidade":"Bragança","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outro tipo na mesma cidade"}]'],
-  ['AL4', 'temporada (nada parecido): lista vazia e mensagem proíbe sugerir',
-    () => buscar({ finalidade: 'temporada' }),
-    r => alt(r) === '[]' && /não sugira outra cidade nem outro tipo/.test(r.mensagem)],
-  ['AL5', 'compra até 150 mil: orçamento vale nas alternativas → vazia',
-    () => buscar({ finalidade: 'compra', preco_max: 150000, cidade: 'Belém' }), r => alt(r) === '[]'],
-  ['AL6', 'MCMV vale nas alternativas: aluguel MCMV → vazia',
-    () => buscar({ finalidade: 'aluguel', financiamento: 'mcmv', cidade: 'Bragança' }), r => alt(r) === '[]'],
-  ['AL7', 'com resultado: alternativas vazia',
-    () => buscar({ finalidade: 'compra' }), r => alt(r) === '[]' && r.total_encontrado === 1],
-  ['AL8', 'catálogo maior: máx. 3, agrupa por cidade/tipo, conta, ordena por quantidade, ignora reservado',
-    () => buscarEm(grande, { finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }),
-    r => r.alternativas.length === 3 &&
-         r.alternativas.map(a => `${a.cidade}:${a.quantidade}`).join(',') === 'Belém:2,Capanema:1,Castanhal:1' &&
-         !r.alternativas.some(a => a.cidade === 'Bragança')],
-  ['AL9', 'catálogo maior até R$ 1.600: orçamento corta Belém e a casa de praia; empate ordena por cidade',
-    () => buscarEm(grande, { finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis', preco_max: 1600 }),
-    r => alt(r) === '[{"cidade":"Capanema","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"},' +
-                    '{"cidade":"Castanhal","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"}]'],
-  ['AL10', 'catálogo maior: outro tipo na mesma cidade com rótulo legível',
-    () => buscarEm(grande, { finalidade: 'aluguel', tipo: 'casa', cidade: 'Salinópolis' }),
-    r => r.alternativas.some(a => a.cidade === 'Salinópolis' && a.tipo === 'casa de praia' && a.motivo === 'outro tipo na mesma cidade') &&
-         r.alternativas.length <= 3],
-];
-console.table(casosAlt.map(([caso, descricao, f, ok]) => {
-  const r = f();
-  const passou = ok(r);
-  if (!passou) { falhas++; console.log(caso, 'obtido:', alt(r), '|', r.mensagem); }
-  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
-}));
+tabela([
+  ['TR1', '"terreno" busca terreno E lote (vendido fora; destaque primeiro)', () => buscarEm(comTerreno, { tipo: 'terreno', cidade: 'Bragança' }),
+    r => JSON.stringify(cods(r)) === '["TF-0170","X-T1"]'],
+  ['TR2', '"lote" busca os dois também', () => buscarEm(comTerreno, { tipo: 'lote', cidade: 'Bragança' }),
+    r => JSON.stringify(cods(r)) === '["TF-0170","X-T1"]'],
+  ['TR3', '"loteamento" explícito: só lote_loteamento', () => buscarEm(comTerreno, { tipo: 'loteamento' }),
+    r => JSON.stringify(cods(r)) === '["TF-0170"]'],
+  ['TR4', '"Terrenos" com maiúscula e plural', () => buscarEm(comTerreno, { tipo: 'Terrenos' }),
+    r => JSON.stringify(cods(r)) === '["TF-0170","X-T1"]'],
+  ['TR5', 'filtros_aplicados mostra os dois tipos', () => buscar({ tipo: 'terreno' }),
+    r => JSON.stringify(r.filtros_aplicados.tipo) === '["terreno","lote_loteamento"]'],
+  ['TR6', 'terreno em Salinópolis: alternativa é o lote de Bragança; "outro tipo" não traz lote',
+    () => buscar({ tipo: 'terreno', cidade: 'Salinópolis' }),
+    r => r.total_encontrado === 0 && r.alternativas[0].cidade === 'Bragança' && r.alternativas[0].tipo === 'lote' &&
+         r.alternativas.filter(a => a.motivo === 'outro tipo na mesma cidade').every(a => a.tipo !== 'lote' && a.tipo !== 'terreno')],
+  ['TR7', 'tipo inválido cita terreno na lista', () => buscar({ tipo: 'cobertura' }), r => /terreno, lote/.test(r.erro)],
+]);
 
-// ---- ver_imovel (detalhes por código) ----
-const ver = wf('tool-ver-imovel-fake.json');
-const casosVer = [
-  ['V1', 'código existente',          { codigo: 'FAKE-0001' }, r => r.imovel?.codigo === 'FAKE-0001' && !('lat' in r.imovel)],
-  ['V2', 'minúsculo e com espaços',   { codigo: ' fake-0002 ' }, r => r.imovel?.codigo === 'FAKE-0002'],
-  ['V3', 'código que não existe',     { codigo: 'TF-9999' }, r => /não encontrado/.test(r.erro || '')],
-  ['V4', 'sem código (null)',         { codigo: null }, r => /informe o código/.test(r.erro || '')],
-];
-console.table(casosVer.map(([caso, descricao, params, ok]) => {
-  const r = rodar(code(ver, 'Detalhar imóvel'), { $env, $json: catalogo, $: () => ({ item: { json: params } }) }).json;
-  const passou = ok(r);
-  if (!passou) falhas++;
-  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
-}));
+// ---- status: a busca só oferece "disponivel"; ver_imovel explica o resto ----
+const tf0163 = real.imoveis.find(i => i.codigo === 'TF-0163');
+const comAlugado = http({ ...real, imoveis: [...real.imoveis, { ...tf0163, codigo: 'X-A1', status: 'alugado', url: SITE + '/imoveis/X-A1' }] });
+tabela([
+  ['S1', 'alugado não aparece na busca', () => buscarEm(comAlugado, { finalidade: 'aluguel', cidade: 'Belém' }),
+    r => JSON.stringify(cods(r)) === '["TF-0163"]'],
+  ['S2', 'alugado não conta nas alternativas', () => buscarEm(comAlugado, { finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }),
+    r => alt(r) === '[{"cidade":"Belém","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"}]'],
+  ['S3', 'ver_imovel alugado: status + aviso "já está alugado"', () => verEm(comAlugado, 'X-A1'),
+    r => r.imovel.status === 'alugado' && /já está alugado \(tem inquilino\)/.test(r.aviso) && /ofereça buscar parecidos/.test(r.aviso)],
+  ['S4', 'ver_imovel vendido (TF-0098)', () => verCod('TF-0098'),
+    r => r.imovel.status === 'vendido' && /já foi vendido/.test(r.aviso) && /Não ofereça como disponível/.test(r.aviso)],
+  ['S5', 'ver_imovel reservado (TF-0171)', () => verCod('TF-0171'),
+    r => r.imovel.status === 'reservado' && /reservado/.test(r.aviso)],
+  ['S6', 'ver_imovel disponível: sem aviso', () => verCod('TF-0131'), r => r.aviso === null],
+  ['S7', 'status desconhecido: aviso genérico com o status', () => verEm(http({ ...real, imoveis: [{ ...tf0163, codigo: 'X-S1', status: 'em_obra' }] }), 'X-S1'),
+    r => /está em_obra/.test(r.aviso)],
+  ['S8', 'busca nunca traz vendido/reservado', () => buscar({}),
+    r => cods(r).length === 5 && r.total_encontrado === 10 && !cods(r).includes('TF-0098') && !cods(r).includes('TF-0171')],
+]);
 
-// ---- v6: preco_formatado (padrão brasileiro) e oferta do aviso na busca vazia ----
-const verCod = (cat, codigo) => rodar(code(ver, 'Detalhar imóvel'), { $env, $json: cat, $: () => ({ item: { json: { codigo } } }) }).json;
-const catPreco = { versao: 1, fonte: 'FAKE', imoveis: [
-  { codigo: 'P-1', finalidade: 'venda', tipo: 'casa', cidade: 'Belém', preco: 1250000, status: 'disponivel' },
-  { codigo: 'P-2', finalidade: 'aluguel', tipo: 'casa', cidade: 'Belém', preco: 1500, status: 'disponivel' },
-  { codigo: 'P-3', finalidade: 'temporada', tipo: 'casa_praia', cidade: 'Salinópolis', preco: null, status: 'disponivel' } ] };
+// ---- ver_imovel: básico ----
+tabela([
+  ['V1', 'código existente, sem coordenadas nem slug', () => verCod('TF-0131'),
+    r => r.imovel.codigo === 'TF-0131' && !('lat' in r.imovel) && !('loteamento_slug' in r.imovel) && r.imovel.url === SITE + '/imoveis/TF-0131'],
+  ['V2', 'minúsculo e com espaços', () => verCod(' tf-0163 '), r => r.imovel?.codigo === 'TF-0163'],
+  ['V3', 'código que não existe', () => verCod('TF-9999'), r => /não encontrado/.test(r.erro || '') && !r.catalogo_indisponivel],
+  ['V4', 'sem código (null)', () => verCod(null), r => /informe o código/.test(r.erro || '')],
+]);
+
+// ---- preço formatado: venda, aluguel /mês, temporada /diária ----
 const pf = (r, cod) => r.resultados.find(x => x.codigo === cod)?.preco_formatado;
-const casosPreco = [
-  ['PF1', 'venda FAKE-0001: "R$ 185.000"', () => pf(buscar({ finalidade: 'compra' }), 'FAKE-0001') === 'R$ 185.000'],
-  ['PF2', 'aluguel FAKE-0002: "R$ 2.200/mês"', () => pf(buscar({ finalidade: 'aluguel' }), 'FAKE-0002') === 'R$ 2.200/mês'],
-  ['PF3', 'venda com milhão: "R$ 1.250.000"', () => pf(buscarEm(catPreco, {}), 'P-1') === 'R$ 1.250.000'],
-  ['PF4', 'aluguel "R$ 1.500/mês"', () => pf(buscarEm(catPreco, {}), 'P-2') === 'R$ 1.500/mês'],
-  ['PF5', 'sem preço: null', () => pf(buscarEm(catPreco, { finalidade: 'temporada' }), 'P-3') === null],
-  ['PF6', 'ver_imovel venda: "R$ 185.000"', () => verCod(catalogo, 'FAKE-0001').imovel.preco_formatado === 'R$ 185.000'],
-  ['PF7', 'ver_imovel aluguel: "R$ 2.200/mês"', () => verCod(catalogo, 'FAKE-0002').imovel.preco_formatado === 'R$ 2.200/mês'],
-  ['PF8', 'ver_imovel sem preço: null', () => verCod(catPreco, 'P-3').imovel.preco_formatado === null],
-];
+const catPreco = http({ versao: 1, imoveis: [
+  { codigo: 'P-1', finalidade: 'venda', tipo: 'casa', cidade: 'Belém', preco: 1250000, status: 'disponivel' },
+  { codigo: 'P-3', finalidade: 'temporada', tipo: 'casa_praia', cidade: 'Salinópolis', preco: null, status: 'disponivel' } ] });
+tabela([
+  ['PF1', 'venda TF-0142: "R$ 385.000"', () => pf(buscar({ finalidade: 'compra', cidade: 'Bragança' }), 'TF-0142'), r => r === 'R$ 385.000'],
+  ['PF2', 'aluguel TF-0163: "R$ 2.600/mês"', () => pf(buscar({ finalidade: 'aluguel', cidade: 'Belém' }), 'TF-0163'), r => r === 'R$ 2.600/mês'],
+  ['PF3', 'temporada TF-0150: "R$ 950/diária"', () => pf(buscar({ finalidade: 'temporada' }), 'TF-0150'), r => r === 'R$ 950/diária'],
+  ['PF4', 'venda com milhão: "R$ 1.250.000"', () => pf(buscarEm(catPreco, {}), 'P-1'), r => r === 'R$ 1.250.000'],
+  ['PF5', 'sem preço: null', () => pf(buscarEm(catPreco, { finalidade: 'temporada' }), 'P-3'), r => r === null],
+  ['PF6', 'ver_imovel temporada: "/diária"', () => verCod('TF-0150').imovel.preco_formatado, r => r === 'R$ 950/diária'],
+  ['PF7', 'ver_imovel aluguel: "/mês"', () => verCod('TF-0156').imovel.preco_formatado, r => r === 'R$ 1.400/mês'],
+  ['PF8', 'ver_imovel venda', () => verCod('TF-0119').imovel.preco_formatado, r => r === 'R$ 890.000'],
+]);
+
+// ---- vagas_resumo: 0 coberta = "o anúncio não diz", nunca "descoberta" ----
+const catVagas = http({ versao: 1, imoveis: [{ codigo: 'X-V1', status: 'disponivel', vagas: 3, vagas_cobertas: 1 },
+  { codigo: 'X-V2', status: 'disponivel', vagas: 2, vagas_cobertas: 5 }, { codigo: 'X-V3', status: 'disponivel' }] });
+const vr = c => verCod(c).imovel.vagas_resumo;
+tabela([
+  ['VG1', 'TF-0142 (2 de 2 cobertas)', () => vr('TF-0142'), r => r === '2 vagas, as 2 cobertas'],
+  ['VG2', 'TF-0150 (3, cobertas = 0)', () => vr('TF-0150'), r => r === '3 vagas (o anúncio não diz se são cobertas)'],
+  ['VG3', 'TF-0131 (1 coberta)', () => vr('TF-0131'), r => r === '1 vaga, coberta'],
+  ['VG4', 'TF-0156 (1, cobertas = 0)', () => vr('TF-0156'), r => r === '1 vaga (o anúncio não diz se é coberta)'],
+  ['VG5', 'TF-0170 (lote, 0 vagas)', () => vr('TF-0170'), r => r === 'o anúncio não informa vaga de garagem'],
+  ['VG6', '3 vagas, 1 coberta', () => verEm(catVagas, 'X-V1').imovel.vagas_resumo, r => r === '3 vagas, 1 coberta (o anúncio não diz se as outras são cobertas)'],
+  ['VG7', 'cobertas > vagas: limita', () => verEm(catVagas, 'X-V2').imovel.vagas_resumo, r => r === '2 vagas, as 2 cobertas'],
+  ['VG8', 'sem os campos', () => verEm(catVagas, 'X-V3').imovel.vagas_resumo, r => r === 'o anúncio não informa vaga de garagem'],
+  ['VG9', 'ver_imovel mantém vagas e vagas_cobertas originais', () => verCod('TF-0150').imovel, r => r.vagas === 3 && r.vagas_cobertas === 0],
+]);
+
+// ---- busca vazia: link do site + alternativas que existem + oferta do aviso ----
 const OFERTA = 'Ofereça deixar o perfil anotado para avisar quando surgir um imóvel assim.';
-const casosOferta = [
-  ['AV1', 'busca vazia SEM alternativas: link + oferta do aviso no fim',
-    () => { const m = buscar({ finalidade: 'temporada' }).mensagem; return m.includes('https://imobiliaria.selucia.workers.dev') && m.endsWith(OFERTA); }],
-  ['AV2', 'busca vazia COM alternativas: alternativas + oferta do aviso',
-    () => { const m = buscar({ finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }).mensagem; return /SÓ as que estão em "alternativas"/.test(m) && m.endsWith(OFERTA); }],
-  ['AV3', 'busca vazia sem SITE_URL: oferta continua', () => buscar({ finalidade: 'temporada' }, { SITE_URL: '' }).mensagem.endsWith(OFERTA)],
-  ['AV4', 'com resultado: sem mensagem (sem oferta)', () => buscar({ finalidade: 'compra' }).mensagem === null],
-];
-console.table([...casosPreco, ...casosOferta].map(([caso, descricao, f]) => {
-  const passou = f() === true;
-  if (!passou) falhas++;
-  return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
-}));
+tabela([
+  ['L1', 'busca vazia: mensagem e link_site trazem o SITE_URL', () => buscar({ finalidade: 'compra', cidade: 'Capanema' }),
+    r => r.total_encontrado === 0 && r.mensagem.includes(SITE) && r.link_site === SITE],
+  ['L2', 'SITE_URL com barra no fim: link sem a barra', () => buscar({ finalidade: 'compra', cidade: 'Capanema' }, { SITE_URL: 'https://x.dev/' }),
+    r => r.mensagem.includes('catálogo completo: https://x.dev ') && r.link_site === 'https://x.dev'],
+  ['L3', 'SITE_URL vazio: sem link inventado', () => buscar({ finalidade: 'compra', cidade: 'Capanema' }, { SITE_URL: '' }),
+    r => !/https?:/.test(r.mensagem) && r.link_site === null],
+  ['L4', 'com resultado: sem mensagem nem link_site', () => buscar({ finalidade: 'temporada' }), r => r.mensagem === null && r.link_site === null],
+  ['AL1', 'apto p/ alugar em Salinópolis: só Belém, que existe', () => buscar({ finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }),
+    r => alt(r) === '[{"cidade":"Belém","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"}]' &&
+         /SÓ as que estão em "alternativas"/.test(r.mensagem) && r.mensagem.endsWith(OFERTA)],
+  ['AL2', 'compra de casa em Salinópolis: casas em Bragança e Castanhal + casa de praia em Salinópolis',
+    () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Salinópolis' }),
+    r => alt(r) === '[{"cidade":"Bragança","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outra cidade"},' +
+                    '{"cidade":"Castanhal","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outra cidade"},' +
+                    '{"cidade":"Salinópolis","tipo":"casa de praia","finalidade":"compra","quantidade":1,"motivo":"outro tipo na mesma cidade"}]'],
+  ['AL3', 'casa em Bragança até 200 mil: orçamento vale nas alternativas (só o lote cabe)',
+    () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 200000 }),
+    r => alt(r) === '[{"cidade":"Bragança","tipo":"lote","finalidade":"compra","quantidade":1,"motivo":"outro tipo na mesma cidade"}]'],
+  ['AL4', 'MCMV vale nas alternativas: aluguel MCMV → vazia e proíbe sugerir',
+    () => buscar({ finalidade: 'aluguel', financiamento: 'mcmv', cidade: 'Bragança' }),
+    r => alt(r) === '[]' && /não sugira outra cidade nem outro tipo/.test(r.mensagem) && r.mensagem.endsWith(OFERTA)],
+  ['AL5', 'com resultado: alternativas vazia', () => buscar({ finalidade: 'temporada' }), r => alt(r) === '[]' && r.total_encontrado === 1],
+]);
 
-// O catálogo da busca e o do ver_imovel precisam ser o MESMO código.
-if (code(ver, 'Catálogo FAKE (2 imóveis)') !== code(tool, 'Catálogo FAKE (2 imóveis)')) {
-  console.log('FALHOU: catálogos diferentes entre buscar_imoveis e ver_imovel'); falhas++;
-} else console.log('PASSOU: buscar_imoveis e ver_imovel usam o mesmo catálogo');
+// ---- as duas ferramentas: mesmo nó HTTP e mesmo bloco de leitura ----
+const bloco = js => js.slice(js.indexOf('// ---- leitura do catálogo'), js.indexOf('// ---- fim da leitura do catálogo'));
+const http1 = tool.nodes.find(n => n.name === 'Catálogo do site');
+const http2 = ver.nodes.find(n => n.name === 'Catálogo do site');
+const conecta = (w, de, para) => w.connections[de]?.main?.[0]?.some(c => c.node === para);
+tabela([
+  ['N1', 'buscar_imoveis e ver_imovel: mesmo bloco de leitura', () => [bloco(code(tool, 'Filtrar imóveis')), bloco(code(ver, 'Detalhar imóvel'))],
+    ([a, b]) => a.length > 500 && a === b],
+  ['N2', 'mesmo nó HTTP nos dois (url, timeout, tentativas, onError)', () => [http1, http2],
+    ([a, b]) => JSON.stringify({ ...a, position: 0 }) === JSON.stringify({ ...b, position: 0 })],
+  ['N3', 'HTTP: GET, timeout 5 s, 2 tentativas com 1 s, segue em erro, texto em "corpo"', () => http1,
+    n => n.type === 'n8n-nodes-base.httpRequest' && n.parameters.method === 'GET' && n.parameters.options.timeout === 5000 &&
+         n.retryOnFail === true && n.maxTries === 2 && n.waitBetweenTries === 1000 && n.onError === 'continueRegularOutput' &&
+         n.parameters.options.response.response.responseFormat === 'text' && n.parameters.options.response.response.outputPropertyName === 'corpo'],
+  ['N4', 'URL: CATALOGO_URL (testes) ou SITE_URL + /api/imoveis.json', () => {
+      const expr = http1.parameters.url.replace(/^=\{\{/, '').replace(/\}\}$/, '');
+      const avalia = env => new Function('$env', 'return ' + expr)(env);
+      return [avalia({ SITE_URL: SITE + '/' }), avalia({ SITE_URL: SITE, CATALOGO_URL: ' http://127.0.0.1:8099/api/imoveis.json ' })];
+    }, ([a, b]) => a === SITE + '/api/imoveis.json' && b === 'http://127.0.0.1:8099/api/imoveis.json'],
+  ['N5', 'gatilho → HTTP → código, nas duas', () => [tool, ver],
+    ([t, v]) => conecta(t, 'Chamado por outro workflow', 'Catálogo do site') && conecta(t, 'Catálogo do site', 'Filtrar imóveis') &&
+                conecta(v, 'Chamado por outro workflow', 'Catálogo do site') && conecta(v, 'Catálogo do site', 'Detalhar imóvel')],
+  ['N6', 'nenhum resto do catálogo FAKE nas ferramentas', () => JSON.stringify([tool, ver, testes]),
+    s => !/FAKE/.test(s) && !/Catálogo FAKE/.test(s)],
+]);
 
+console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS PASSARAM');
 process.exit(falhas ? 1 : 0);

@@ -2,8 +2,8 @@
 # Testes da fase 5 SEM IA, num n8n DESCARTÁVEL (servidor ligado, sem portas, sem volume).
 # Uso (no WSL, na raiz do repo):  bash testes/rodar-testes-fase5.sh
 #
-# Roda: T1–T10, S0–S9, as ferramentas da fase 5 (atualizar_lead, pedir_humano, notificar admin)
-# e cenários pelo WEBHOOK (o mesmo caminho do WhatsApp): pedido direto, silêncio, comandos #bot,
+# Roda: T1–T10 (catálogo real, cópia fixa), catálogo fora do ar (fase 6), S0–S9, as ferramentas
+# da fase 5 (atualizar_lead, pedir_humano, notificar admin) e cenários pelo WEBHOOK (o mesmo caminho do WhatsApp): pedido direto, silêncio, comandos #bot,
 # expiração da trava. Depois conta as chamadas ao modelo (tem que ser 0).
 #
 # Por que não gasta IA, com certeza:
@@ -13,6 +13,8 @@
 #    caminho chamasse o modelo, a requisição nunca sairia do container;
 #  - nenhum cenário passa pelo agente (texto vai para comando/silêncio/pedido direto; o resto é áudio).
 # Nada vai para o WhatsApp: nenhum workflow tem nó de envio.
+# Catálogo SEM internet: o descartável sobe com CATALOGO_URL apontando para um servidor falso
+# (testes/servidor-catalogo-falso.js) que roda DENTRO dele e serve testes/fixtures/imoveis-v1.json.
 # Usa o banco agente_postgres de verdade, com um lead FALSO (5591900000099) e telefones "teste-f5-*".
 # Tudo o que o teste cria é apagado no fim.
 set -u
@@ -38,6 +40,7 @@ q "delete from avisos where telefone_lead='$L'" >/dev/null; q "delete from leads
 docker rm -f $T >/dev/null 2>&1
 docker run -d --name $T --network "$NET" --env-file "$REPO/.env" \
   -e OPENROUTER_API_KEY= -e ALLOWED_NUMBERS="$ALLOWED,$L" \
+  -e CATALOGO_URL=http://127.0.0.1:8099/api/imoveis.json \
   -e N8N_ENCRYPTION_KEY=x$(head -c 18 /dev/urandom | base64 | tr -d '/+=') -e N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
   -e GENERIC_TIMEZONE=America/Belem -e TZ=America/Belem "$IMG" >/dev/null
 for i in $(seq 1 60); do docker logs $T 2>&1 | grep -q "Editor is now accessible" && break; sleep 2; done; sleep 3
@@ -55,8 +58,16 @@ for i in 1 2 3; do
   echo "$R" | grep -q "Successfully" && break; sleep 5; done
 docker exec $T rm -f /tmp/cred.json
 if ! echo "$R" | grep -q "Successfully"; then echo "ABORTANDO: credencial não importou"; docker rm -f $T >/dev/null; exit 1; fi
+# Servidor falso do catálogo, só dentro do descartável (127.0.0.1:8099).
+docker cp "$S/servidor-catalogo-falso.js" $T:/tmp/srv-catalogo.js >/dev/null
+docker cp "$S/fixtures/imoveis-v1.json" $T:/tmp/imoveis-v1.json >/dev/null
+docker exec -d $T node /tmp/srv-catalogo.js /tmp/imoveis-v1.json
+modo() { docker exec $T sh -c "echo $1 > /tmp/catalogo-modo; echo 0 > /tmp/catalogo-pedidos"; }
+modo ok; sleep 1
+ok "servidor falso do catálogo responde (versao 1, 12 imóveis)" \
+   "$(docker exec $T node -e 'fetch(process.env.CATALOGO_URL).then(r=>r.json()).then(j=>console.log(j.versao+"|"+j.imoveis.length)).catch(e=>console.log("ERRO "+e.message))')" "1|12"
 docker exec $T mkdir -p /tmp/wf
-for f in tool-buscar-imoveis-fake tool-ver-imovel-fake testes-buscar-imoveis-fake notificar-admin tool-atualizar-lead \
+for f in tool-buscar-imoveis tool-ver-imovel testes-buscar-imoveis testes-catalogo notificar-admin tool-atualizar-lead \
          tool-pedir-humano testes-fase5 agente-terra-firme-v1; do
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error' | sed 's/^/  $f: /'"
@@ -85,7 +96,25 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("
  if(j.data.resultData.error) console.log("ERRO:", j.data.resultData.error.message);
  const out=(rd["Conferir"]?.[0]?.data?.main?.[0]??[]).map(x=>x.json);
  out.forEach(r=>console.log(r.caso.padEnd(4), r.resultado.padEnd(7), "esperado", r.esperado, "obtido", r.obtido));
- console.log("TOTAL:", out.filter(r=>r.resultado==="PASSOU").length+"/"+out.length, "passaram");});' < /tmp/f5t.out
+ console.log("TOTAL:", out.filter(r=>r.resultado==="PASSOU").length+"/"+out.length, "passaram");});' < /tmp/f5t.out | tee /tmp/f5tt.out
+ok "T1–T10 no catálogo real (pelo nó HTTP Request)" "$(grep -o 'TOTAL: [0-9/]*' /tmp/f5tt.out)" "TOTAL: 10/10"
+
+echo; echo "######## Catálogo fora do ar (fase 6): buscar_imoveis e ver_imovel pelo nó HTTP Request"
+cat_teste() {  # $1 = modo do servidor falso → "situacao|sem_imovel" (o detalhe vai para a tela)
+  modo "$1"
+  docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesCatalogo --rawOutput 2>/dev/null > /tmp/f5cat.out
+  docker exec -i $T node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e0=s.lastIndexOf("Error executing workflow");
+ let j; try { j=JSON.parse(s.slice(s.indexOf("{"),e0>0?e0:undefined)); } catch(e) { console.log("SAÍDA NÃO-JSON"); return; }
+ if(j.data.resultData.error) { console.log("ERRO NA EXECUÇÃO: "+j.data.resultData.error.message); return; }
+ const r=j.data.resultData.runData["Conferir"]?.[0]?.data?.main?.[0]?.[0]?.json;
+ console.error("   detalhe:", r?.detalhe); console.log(r ? r.situacao+"|"+r.sem_imovel : "SEM SAÍDA");});' < /tmp/f5cat.out
+}
+for m in fora 500 html v2 lento; do
+  ok "modo $m: as duas ferramentas devolvem catalogo_indisponivel, sem imóvel" "$(cat_teste $m)" "indisponivel|indisponivel|true"
+  [ "$m" = "500" ] && ok "modo 500: nova tentativa (2 pedidos por ferramenta = 4)" "$(docker exec $T cat /tmp/catalogo-pedidos)" "4"
+done
+ok "modo ok de novo: as duas ferramentas acham o imóvel" "$(cat_teste ok)" "ok|ok|false"
 
 echo; echo "######## S0–S9 (segurança: param ANTES da IA)"
 cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh
@@ -194,6 +223,6 @@ q "delete from interacoes where id > $A and telefone in ('$L','$ADM')" >/dev/nul
 [ "$ADM_EXISTIA" = "0" ] && q "delete from leads where telefone='$ADM'" >/dev/null
 q "delete from mensagens_processadas where message_id like 'TESTE-%'" >/dev/null
 docker rm -f $T >/dev/null && echo; echo "limpo: lead falso, lead de teste, avisos e registros do teste; descartável removido"
-rm -f /tmp/f5t.out /tmp/f5a.out /tmp/f5c.out
+rm -f /tmp/f5t.out /tmp/f5tt.out /tmp/f5cat.out /tmp/f5a.out /tmp/f5c.out
 echo; [ $FALHAS -eq 0 ] && echo "RESULTADO: todas as checagens de banco/webhook passaram" || echo "RESULTADO: $FALHAS checagem(ns) FALHARAM"
 exit $FALHAS

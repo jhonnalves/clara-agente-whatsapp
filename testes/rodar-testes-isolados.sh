@@ -27,7 +27,7 @@ require("fs").writeFileSync("/tmp/cred.json",JSON.stringify([{id:"TFpgAgente0000
  port:Number(e.AGENTE_DB_PORT),ssl:"disable",allowUnauthorizedCerts:false,sshTunnel:false}}]),{mode:0o600});'
 docker exec $T sh -c 'n8n import:credentials --input=/tmp/cred.json 2>&1 | grep -iE "success|error"; rm -f /tmp/cred.json'
 docker exec $T mkdir -p /tmp/wf
-for f in tool-buscar-imoveis-fake testes-buscar-imoveis-fake agente-terra-firme-v1; do
+for f in tool-buscar-imoveis testes-buscar-imoveis agente-terra-firme-v1; do
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error'"
 done

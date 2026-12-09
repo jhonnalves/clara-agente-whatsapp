@@ -102,7 +102,37 @@ checa('v8: busca vazia com exemplo adaptável, sem "não temos esse perfil"', no
 checa('v8: [[LEAD]] marcado como dado interno', /dados internos: use para não perguntar de novo, não repita para o cliente\): /.test(noPrompt));
 checa('v8: exemplo de pergunta do corretor na dúvida', noPrompt.includes('"Quer que um corretor continue o atendimento com você?"'));
 // v9 (depois do reteste do v8: a msg 2 só perguntou o prazo, sem buscar)
-checa('v9 é o prompt em uso', VERSAO === 'sistema-v9.md');
+// v9.1 (fase 6, etapa 3): o v9 com SÓ os 3 exemplos de código trocados para imóveis reais.
+checa('v9.1 é o prompt em uso', VERSAO === 'sistema-v9.1.md');
+checa('v9.1: nenhum "FAKE-" no corpo do prompt nem no nó (o cabeçalho de desenvolvedor cita o antigo)', !/FAKE-/i.test(corpo) && !/FAKE-/i.test(noPrompt));
+const TROCAS_V91 = [
+  ['Ex.: "Quer visitar a FAKE-0001 (Centro, Bragança) no sábado de manhã. Compra com MCMV, até R$ 200 mil."',
+   'Ex.: "Quer visitar a TF-0142 (Riozinho, Bragança) no sábado de manhã. Compra com MCMV, até R$ 400 mil."'],
+  ['(ex.: "Já passei pro corretor que seu interesse é a casa *FAKE-0001*, no Centro de Bragança.")',
+   '(ex.: "Já passei pro corretor que seu interesse é o apartamento *TF-0131*, no Centro de Castanhal.")'],
+  ['"Sim, a FAKE-0001 continua disponível! Quer que eu chame um corretor para combinar uma visita?"',
+   '"Sim, o TF-0163 continua disponível! Quer que eu chame um corretor para combinar uma visita?"'],
+];
+const corpoDe = arq => { const l = fs.readFileSync(path.join(raiz, 'prompts', arq), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  return l.slice(l.findIndex(x => x.trim() === '=== PROMPT ===') + 1).join('\n').trim(); };
+const v9 = corpoDe('sistema-v9.md');
+checa('v9.1: cada trecho trocado aparece 1 vez no v9 e 1 vez no v9.1',
+  TROCAS_V91.every(([a, b]) => v9.split(a).length === 2 && corpo.split(b).length === 2));
+checa('v9.1: corpo = corpo do v9 com SÓ essas 3 substituições (nenhuma regra mudou)',
+  TROCAS_V91.reduce((t, [a, b]) => t.replace(a, b), v9) === corpo);
+// Cada exemplo é um imóvel REAL e disponível da cópia fixa do catálogo, com bairro, cidade e tipo certos,
+// e um código diferente em cada exemplo (nenhum vira "padrão" copiado por hábito).
+const cat = JSON.parse(fs.readFileSync(path.join(raiz, 'testes', 'fixtures', 'imoveis-v1.json'), 'utf8')).imoveis;
+const EXEMPLOS = [['TF-0142', 'casa', 'Riozinho', 'Bragança'], ['TF-0131', 'apartamento', 'Centro', 'Castanhal'], ['TF-0163', 'apartamento', 'Marco', 'Belém']];
+for (const [cod, tipo, bairro, cidade] of EXEMPLOS) {
+  const i = cat.find(x => x.codigo === cod);
+  checa(`v9.1: ${cod} existe, disponível, ${tipo} em ${bairro}, ${cidade}`,
+    !!i && i.status === 'disponivel' && i.tipo === tipo && i.bairro === bairro && i.cidade === cidade);
+}
+checa('v9.1: TF-0142 é MCMV e cabe no "até R$ 400 mil" do exemplo', (() => { const i = cat.find(x => x.codigo === 'TF-0142'); return i.elegivel_mcmv === true && i.preco <= 400000; })());
+const codsNoPrompt = [...new Set(corpo.match(/\b[A-Z]{2,10}-\d{3,6}\b/g) || [])].sort();
+checa('v9.1: os únicos códigos no prompt são os 3 exemplos, cada um diferente', JSON.stringify(codsNoPrompt) === '["TF-0131","TF-0142","TF-0163"]' &&
+  EXEMPLOS.every(([c]) => corpo.split(c).length === 2), codsNoPrompt.join());
 checa('v9: com finalidade, tipo e cidade, buscar e mostrar antes de perguntar valor ou prazo', noPrompt.includes(
   'Assim que souber o que a pessoa quer fazer (comprar, alugar ou temporada), o tipo de imóvel e a cidade, chame buscar_imoveis e mostre o que encontrou, mesmo sem saber o valor ou o prazo (se faltar tipo ou cidade, você ainda pode buscar só com a finalidade).'));
 checa('v9: o porquê e "uma pergunta só" depois de mostrar', noPrompt.includes('perguntar tudo antes de mostrar algo faz o atendimento parecer um questionário') &&

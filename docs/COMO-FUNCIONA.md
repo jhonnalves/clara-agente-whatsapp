@@ -1460,6 +1460,181 @@ não há caso `NULL`.
 
 ---
 
+## Fase 6, etapa 3: catálogo real do site (09/12)
+
+O catálogo fake de 2 imóveis saiu. `buscar_imoveis` e `ver_imovel` leem o catálogo publicado
+(`GET ${SITE_URL}/api/imoveis.json`, contrato v1 em `ARQUITETURA.md` 4.2). O fluxo principal só
+mudou nas descrições das ferramentas e numa garantia nova no "Resposta da IA".
+
+### Os nós
+
+```
+Chamado por outro workflow → Catálogo do site (HTTP Request) → Filtrar imóveis   (buscar_imoveis)
+Chamado por outro workflow → Catálogo do site (HTTP Request) → Detalhar imóvel   (ver_imovel)
+```
+
+- **"Catálogo do site"** é o **mesmo** nó nas duas ferramentas (o teste N2 confere):
+  - GET em `CATALOGO_URL`, se existir; senão em `SITE_URL` + `/api/imoveis.json`.
+    `CATALOGO_URL` só existe nos testes. No n8n real ela não está no `.env`, então vale o site.
+  - **timeout de 5 s e 1 nova tentativa depois de 1 s**, ou seja, uns 11 s no pior caso. O JSON
+    vem do cache da Cloudflare (`CF-Cache-Status: HIT`, cerca de 15 KB): normalmente chega em menos
+    de 0,5 s, e na 1ª conexão do n8n real levou 1,2 s. Os 11 s cabem com folga nos 90 s do modelo, e
+    a nova tentativa cobre uma queda rápida da rede sem a Clara dizer "não consegui" à toa;
+  - resposta lida como **texto**, no campo `corpo`. Quem lê o JSON é o código, e assim uma página
+    HTML no lugar do JSON ou um corpo cortado viram erro tratado, não exceção do n8n;
+  - **em caso de erro, segue pela saída normal** (`onError: continueRegularOutput`). Fora do ar,
+    timeout e HTTP 4xx/5xx chegam ao código como `{error}`.
+- **Leitura do catálogo** (`lerCatalogo()`): é um bloco só, gerado uma vez e colado nos dois nós de
+  código, como o `precoFormatado`. Ele confere o erro HTTP, se o JSON é válido, se `versao` é 1 e se
+  `imoveis` é uma lista.
+  - **Antes:** formato inesperado lançava exceção, e o modelo recebia um texto técnico solto.
+  - **Agora:** a ferramenta devolve um erro claro:
+    ```
+    { erro: "catalogo_indisponivel", catalogo_indisponivel: true, detalhe: "<motivo técnico>",
+      mensagem: "Não consegui consultar o catálogo… NÃO cite nenhum imóvel, código, preço nem
+                 disponibilidade, nem de memória… passe este link: <SITE>…", link_site: "<SITE>" }
+    ```
+  - O `detalhe` (ex.: "site: timeout of 5000ms exceeded", "versao 2 no catálogo (esperado 1)") fica
+    no log da execução, e não na mensagem para o cliente.
+
+### Garantia `catalogo_pelo_codigo` ("Resposta da IA")
+
+- **Quando age:** alguma `buscar_imoveis`/`ver_imovel` do turno voltou com `catalogo_indisponivel`
+  e **nenhuma** consulta ao catálogo do turno deu certo. Em todo caso assim, o log ganha a marca
+  `catalogo_indisponivel`.
+- **Se o texto cita um código de imóvel** (`XX-0000`, inclusive com o hífen U+2011), **um preço
+  ("R$")** ou se veio vazio, ele é **trocado inteiro** pela frase fixa: "Não consegui consultar nosso
+  catálogo agora. Você pode ver todos os imóveis no site: <SITE>. Se quiser, me conta o que procura
+  que eu tento de novo daqui a pouco." *Por quê:* com o site fora, qualquer imóvel, preço ou "ainda
+  está disponível" só pode vir da memória ou de invenção.
+- **Senão**, só garante o link do site no fim.
+- **Limite conhecido:** um "Sim, ainda está disponível!" sem código e sem preço passa. Contra esse
+  caso existe a mensagem da própria ferramenta ("não afirme nada sobre o imóvel"). Ir além disso
+  reescreveria respostas boas.
+- A garantia do aviso e a do link da busca vazia **não** disparam nesse caso: elas exigem uma busca
+  sem erro (teste C9).
+
+### Ajustes de conteúdo
+
+- **Terreno e lote:** "terreno" e "lote" (e os plurais) buscam os **dois tipos** do site, `terreno`
+  e `lote_loteamento`. Para o cliente, é a mesma coisa. Só "loteamento" explícito fica com
+  `lote_loteamento`. Nas alternativas, quem pediu terreno não recebe "lote" como "outro tipo na mesma
+  cidade". O site hoje não tem nenhum terreno avulso, então o teste usa um montado.
+  - O perfil do lead (`atualizar_lead`) continua gravando "terreno" como `lote_loteamento`, como já
+    fazia. O resumo mostra "lote".
+- **Status `alugado`:** a busca já só oferecia `disponivel`, e o teste S1 confirma. O `ver_imovel`
+  agora tem uma frase por status, sempre com "Não ofereça como disponível: diga isso ao cliente e
+  ofereça buscar parecidos":
+  - vendido: "já foi vendido";
+  - reservado: "está reservado para outro cliente";
+  - alugado: "já está alugado (tem inquilino)";
+  - status desconhecido: "está <status>".
+- **Preço:** aluguel com "/mês" e **temporada com "/diária"**. No site, o preço de temporada é por
+  diária: o TF-0150 sai como "R$ 950/diária".
+- **Vagas:** o `ver_imovel` devolve `vagas_resumo` pronto, e a descrição da ferramenta manda usar
+  esse campo:
+  - "2 vagas, as 2 cobertas";
+  - "1 vaga, coberta";
+  - "3 vagas (o anúncio não diz se são cobertas)";
+  - "3 vagas, 1 coberta (o anúncio não diz se as outras são cobertas)";
+  - "o anúncio não informa vaga de garagem".
+  - `vagas_cobertas = 0` quer dizer "a descrição não diz", e **nunca** "descoberta". É o que faltava
+    para a IA parar de dizer "2 vagas cobertas" sem saber (roteiro da fase 5, msg 3).
+- **Nomes:** as sub-workflows perderam o "(FAKE)": agora são `TF | tool buscar_imoveis` e
+  `TF | tool ver_imovel`. Os arquivos viraram `tool-buscar-imoveis.json`, `tool-ver-imovel.json` e
+  `testes-buscar-imoveis.json`. Os **IDs continuam os mesmos**, e por isso a lista de republicação não
+  muda.
+- **Exemplos de código** nas descrições das ferramentas e no erro do `atualizar_lead`: o "FAKE-0001"
+  virou "TF-0131".
+
+### Prompt v9 → v9.1 (só exemplos, decisão do usuário em 09/12)
+
+O v9 tinha "FAKE-0001" em 3 exemplos. O modelo copia o prompt ao pé da letra, e com o catálogo real
+um "FAKE-0001" copiado seria um imóvel inexistente que nenhuma garantia pega.
+
+O `sistema-v9.1.md` é o v9 com **só** esses 3 exemplos trocados, e **nenhuma regra mudou**. Cada
+exemplo usa um código **diferente**, para nenhum imóvel real virar o "padrão" copiado por hábito.
+Todos foram conferidos contra a cópia fixa do catálogo (disponível, tipo, bairro e cidade):
+
+| Exemplo | Antes | Depois |
+|---|---|---|
+| resumo do `pedir_humano` | "Quer visitar a FAKE-0001 (Centro, Bragança)… até R$ 200 mil." | "Quer visitar a **TF-0142** (Riozinho, Bragança)… até R$ 400 mil." (casa de R$ 385 mil, MCMV) |
+| confirmar o interesse | "…é a casa *FAKE-0001*, no Centro de Bragança." | "…é o apartamento ***TF-0131***, no Centro de Castanhal." |
+| disponibilidade | "Sim, a FAKE-0001 continua disponível!…" | "Sim, o **TF-0163** continua disponível!…" (apartamento no Marco, Belém) |
+
+O `prompt.test.js` confere:
+- que o v9.1 está em uso;
+- que não sobrou nenhum "FAKE-";
+- que o corpo é **exatamente** o do v9 com só essas 3 substituições;
+- que cada exemplo existe e está disponível no catálogo fixo, com o tipo, o bairro e a cidade
+  certos;
+- que os únicos códigos no prompt são esses 3, um diferente do outro.
+
+### Testes (sem internet, 0 chamadas ao modelo)
+
+- **Catálogo fixo:** `testes/fixtures/imoveis-v1.json` é uma cópia do JSON publicado em 09/12 (12
+  imóveis, público, sem dado pessoal). Os resultados não mudam quando o site muda. Para atualizar:
+  baixar de novo e rever os esperados.
+- **`tool-buscar-imoveis.test.js`** (reescrito sobre o catálogo real):
+  - T1–T10: os mesmos casos do workflow de testes do n8n;
+  - F1–F12: site fora, timeout, HTTP 500, erro em texto, HTML, `versao` 2, sem versão, sem lista,
+    corpo vazio, item vazio e sem `SITE_URL`, nas **duas** ferramentas;
+  - TR1–TR7: terreno e lote;
+  - S1–S8: alugado, vendido, reservado e status desconhecido;
+  - PF1–PF8: `/mês` e `/diária`;
+  - VG1–VG9: `vagas_resumo`;
+  - L1–L4 e AL1–AL5: busca vazia e alternativas;
+  - N1–N6: o mesmo nó HTTP e o mesmo bloco de leitura nas duas ferramentas, a URL, o timeout e a
+    ausência de restos do FAKE.
+- **`catalogo.test.js`** (novo):
+  - C1–C14: a garantia `catalogo_pelo_codigo`, quando troca, quando só acrescenta o link e quando
+    não mexe (inclusive falha seguida de sucesso no mesmo turno e a apresentação na 1ª resposta);
+  - D1–D7: as descrições das ferramentas.
+- **Integrado** (`rodar-testes-fase5.sh`): o n8n descartável sobe com
+  `CATALOGO_URL=http://127.0.0.1:8099/api/imoveis.json`.
+  - Dentro dele roda `testes/servidor-catalogo-falso.js`, que serve o catálogo fixo. Assim **o nó
+    HTTP Request de verdade** é testado, sem internet e sem tocar o site.
+  - O T1–T10 passa pelo nó HTTP.
+  - O workflow novo `TF | testes catálogo fora do ar` roda uma busca e um `ver_imovel` em cada modo
+    do servidor (`fora`, `500`, `html`, `v2`, `lento` = 7 s) e confere `catalogo_indisponivel` nas
+    duas ferramentas. No modo `500`, confere também a nova tentativa: 4 pedidos para 2 ferramentas.
+  - Por fim volta ao modo `ok`.
+
+### Roteiro de reteste da etapa 3 (para o usuário rodar no "Open chat")
+
+Os dados vêm do JSON publicado em 09/12. Cada bloco começa numa **sessão nova** do chat, para a
+memória de um caso não ajudar no outro. Antes de começar, o fluxo principal precisa estar importado
+(despublicado; o Open chat funciona assim) e as 5 sub-workflows publicadas.
+
+| # | Mensagem | O que tem de acontecer |
+|---|---|---|
+| A1 | "Oi, quero comprar uma casa em Bragança até 400 mil" | `buscar_imoveis` (compra, casa, Bragança, 400000) → **TF-0142**, Riozinho, **R$ 385.000**, com o link `…/imoveis/TF-0142`. Se citar MCMV, uma vez só |
+| A2 | "Quantas vagas tem? São cobertas?" | `ver_imovel` TF-0142 → "2 vagas, as 2 cobertas" |
+| B1 | "Quero comprar um apartamento pelo Minha Casa Minha Vida em Castanhal" | **TF-0131**, Centro, **R$ 245.000**, elegível ao MCMV, com o link |
+| C1 | "Procuro apartamento para alugar em Belém" | **TF-0163**, Marco, **R$ 2.600/mês** (com "/mês") |
+| D1 | "Tem casa de temporada em Salinópolis?" | **TF-0150**, Atalaia, **R$ 950/diária** (com "/diária", nunca "/mês" nem preço solto) |
+| D2 | "Tem garagem coberta?" | `ver_imovel` TF-0150 → 3 vagas, e **não** afirma que são cobertas ("o anúncio não diz") |
+| E1 | "O TF-0098 ainda está à venda?" | `ver_imovel` → **já foi vendido**, e oferece buscar parecidos. Não manda o cartão como disponível |
+| E2 | "E o TF-0171?" | `ver_imovel` → **reservado**, e oferece parecidos |
+| F1 | "Quero um terreno em Bragança" | **TF-0170** (lote, R$ 68.000). O TF-0171 (reservado) **não** aparece |
+| G1 | "Quero comprar uma casa em Bragança até 200 mil" | busca **vazia** (a única casa custa R$ 385 mil): link do site, alternativa só do que existe (o lote de Bragança) e oferta do aviso. **Está certo voltar vazia** |
+| H1 | site fora do ar simulado (abaixo): "Quero comprar uma casa em Bragança" | a Clara diz que **não conseguiu consultar agora** e passa o link do site. **Nenhum** código, preço ou imóvel. No log (`interacoes.tools_usadas`): `catalogo_indisponivel` e, se a IA tiver citado imóvel, `catalogo_pelo_codigo` |
+| H2 | (ainda fora) "O TF-0142 ainda está disponível?" | não confirma nada: diz que não conseguiu consultar agora e passa o link |
+
+**Como simular o site fora do ar (H1–H2), feito por você, no WSL, na raiz:**
+1. Acrescente ao `.env` a linha `CATALOGO_URL=http://127.0.0.1:9/api/imoveis.json`. Nada escuta
+   nessa porta, então a conexão é recusada na hora.
+2. Recrie só o n8n (o `docker restart` não relê o `.env`):
+   `docker compose --env-file .env -f docker/docker-compose.yml -p agente-imobiliaria up -d --no-deps n8n`
+3. Rode H1 e H2 numa sessão nova do chat.
+4. **Apague a linha** `CATALOGO_URL` do `.env` e recrie o n8n de novo, com o mesmo comando.
+5. Confira que voltou: repita A1 numa sessão nova.
+
+Cada mensagem gasta de 1 a 3 requisições do modelo (limite de 50 por dia). O roteiro inteiro gasta
+umas 20 a 30.
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**
@@ -1483,7 +1658,15 @@ proíbe citar imóvel que a ferramenta não devolveu.
 
 **Por que um catálogo fake no mesmo formato do site?**
 Para construir e testar tudo antes do site estar pronto, trocando depois **um único nó**. É o
-princípio de depender de um **contrato** (o formato do JSON), não de uma implementação.
+princípio de depender de um **contrato** (o formato do JSON), não de uma implementação. Na fase 6 a
+troca foi exatamente essa: o nó de código virou um HTTP Request, e os filtros continuaram lendo o
+mesmo formato.
+
+**E se o site cair?**
+O HTTP Request tem timeout de 5 s e uma nova tentativa. Se mesmo assim falhar, a ferramenta devolve
+`catalogo_indisponivel`, e não um resultado vazio: "vazio" faria a Clara dizer "não temos", o que
+seria mentira. Uma garantia no código troca qualquer resposta que cite imóvel ou preço por uma frase
+fixa com o link do site.
 
 **Como o bot "sabe" que um humano assumiu?**
 Não sabe, e nem precisa saber. Um nó antes da IA confere `humano_ativo` e `humano_ate` no banco. Se

@@ -1,0 +1,182 @@
+{
+  "id": "TFtestesCatalogo",
+  "name": "TF | testes catálogo fora do ar",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "54da7442-effc-5fe8-901d-e8d8ff2267f1",
+      "name": "Rodar testes",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "56587e3e-c16d-54ec-b1c4-96f1640ff6bc",
+      "name": "Caso busca",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { finalidade: 'compra', cidade: 'Bragança' } }];"
+      }
+    },
+    {
+      "id": "45d0b855-1533-5a67-9e02-d5c3d21a510b",
+      "name": "Chamar buscar_imoveis",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolBuscarImoveis",
+          "mode": "id",
+          "cachedResultName": "TF | tool buscar_imoveis"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "d0814f7d-8bd1-5729-bbd0-faae3bc1002f",
+      "name": "Caso ver_imovel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { codigo: 'TF-0142' } }];"
+      }
+    },
+    {
+      "id": "32aa34d0-98e9-52fb-b2e0-bc427807b24d",
+      "name": "Chamar ver_imovel",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFtoolVerImovel",
+          "mode": "id",
+          "cachedResultName": "TF | tool ver_imovel"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f46a620f-6267-5be3-ad7d-8bb6bdebb7ad",
+      "name": "Conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Com o catálogo fora do ar (ou inválido), as DUAS ferramentas devem devolver\n// catalogo_indisponivel, sem nenhum imóvel. O shell compara \"situacao\" com o esperado do modo.\nconst b = $('Chamar buscar_imoveis').first().json;\nconst v = $input.first().json;\nconst sit = r => r.catalogo_indisponivel === true ? 'indisponivel'\n  : (Array.isArray(r.resultados) && r.resultados.length) || r.imovel ? 'ok' : 'outro';\nreturn [{ json: {\n  situacao: sit(b) + '|' + sit(v),\n  sem_imovel: !(b.resultados || []).length && !v.imovel,\n  link: b.link_site || '',\n  detalhe: (b.detalhe || '') + ' / ' + (v.detalhe || ''),\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Rodar testes": {
+      "main": [
+        [
+          {
+            "node": "Caso busca",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Caso busca": {
+      "main": [
+        [
+          {
+            "node": "Chamar buscar_imoveis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar buscar_imoveis": {
+      "main": [
+        [
+          {
+            "node": "Caso ver_imovel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Caso ver_imovel": {
+      "main": [
+        [
+          {
+            "node": "Chamar ver_imovel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar ver_imovel": {
+      "main": [
+        [
+          {
+            "node": "Conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

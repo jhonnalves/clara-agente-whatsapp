@@ -1,0 +1,99 @@
+{
+  "id": "TFtoolVerImovel",
+  "name": "TF | tool ver_imovel",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "47b8dd77-27b8-5a2f-80cc-ae6d06485685",
+      "name": "Chamado por outro workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "codigo",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fce88c84-e446-5043-9825-c0add71239f6",
+      "name": "Catálogo do site",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.CATALOGO_URL || '').trim() || (($env.SITE_URL || '').trim().replace(/\\/$/, '') + '/api/imoveis.json') }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "corpo"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "172c750c-51e4-5685-8e06-bf0386c35092",
+      "name": "Detalhar imóvel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// VER IMÓVEL: detalhes de UM imóvel pelo código. Também é código, não IA.\n// ---- preço formatado (gerado por n8n/gerar_workflows.py: o mesmo bloco em buscar_imoveis e ver_imovel) ----\nfunction precoFormatado(i) {\n  const n = Number(i?.preco);\n  if (i?.preco === null || i?.preco === undefined || i?.preco === '' || !Number.isFinite(n) || n <= 0) return null;\n  const v = 'R$ ' + String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.');\n  return i.finalidade === 'aluguel' ? v + '/mês' : i.finalidade === 'temporada' ? v + '/diária' : v;\n}\n// ---- fim do preço formatado ----\n// ---- leitura do catálogo (gerado por n8n/gerar_workflows.py: o mesmo bloco em buscar_imoveis e ver_imovel) ----\n// Entrada: o item do nó \"Catálogo do site\" (HTTP Request, resposta como texto em \"corpo\").\n// Saída: { catalogo } ou { falha: motivo técnico }. NUNCA lança: falha vira resposta clara para a IA.\nfunction lerCatalogo(entrada) {\n  if (!entrada || typeof entrada !== 'object') return { falha: 'sem resposta do site' };\n  if (entrada.error) {\n    const e = entrada.error;\n    const m = typeof e === 'string' ? e : (e.message || e.description || JSON.stringify(e));\n    return { falha: 'site: ' + String(m).slice(0, 200) };\n  }\n  let c = entrada.corpo !== undefined ? entrada.corpo : entrada;\n  if (typeof c === 'string') {\n    try { c = JSON.parse(c); } catch (e) { return { falha: 'resposta do site não é JSON' }; }\n  }\n  if (!c || typeof c !== 'object') return { falha: 'resposta do site vazia' };\n  if (c.versao !== 1) return { falha: `versao ${JSON.stringify(c.versao ?? null)} no catálogo (esperado 1)` };\n  if (!Array.isArray(c.imoveis)) return { falha: 'catálogo sem a lista \"imoveis\"' };\n  return { catalogo: c };\n}\n// Resposta da ferramenta quando o catálogo não pôde ser lido. \"erro\" é um código fixo: a garantia\n// catalogo_pelo_codigo (nó \"Resposta da IA\") reconhece o campo catalogo_indisponivel.\nfunction catalogoIndisponivel(motivo) {\n  const site = String($env.SITE_URL || '').trim().replace(/\\/$/, '');\n  return { json: {\n    erro: 'catalogo_indisponivel',\n    catalogo_indisponivel: true,\n    detalhe: motivo,\n    mensagem: 'Não consegui consultar o catálogo de imóveis agora (falha técnica do site). ' +\n      'NÃO cite nenhum imóvel, código, preço nem disponibilidade, nem de memória. ' +\n      'Diga ao cliente que não conseguiu consultar agora' +\n      (site ? ` e passe este link, onde ele vê todos os imóveis: ${site}` : '') +\n      '. Pode oferecer tentar de novo daqui a pouco.',\n    link_site: site || null,\n  } };\n}\n// ---- fim da leitura do catálogo ----\n\nconst p = $('Chamado por outro workflow').item.json;\nconst lido = lerCatalogo($json);\nif (lido.falha) return catalogoIndisponivel(lido.falha);\nconst catalogo = lido.catalogo;\nconst codigo = String(p.codigo ?? '').trim().toUpperCase();\nif (!codigo) return { json: { erro: 'informe o código do imóvel (ex.: TF-0131)' } };\nconst i = catalogo.imoveis.find(x => String(x.codigo).toUpperCase() === codigo);\nif (!i) return { json: { erro: `imóvel ${codigo} não encontrado no catálogo` } };\n// VAGAS em frase pronta (fase 6): \"vagas: 2\" + \"Garagem coberta\" levou a IA a dizer \"2 vagas\n// cobertas\" sem saber. vagas_cobertas = 0 quer dizer \"o anúncio não diz\", NÃO \"descoberta\".\nfunction vagasResumo(i) {\n  const v = Math.max(0, Math.round(Number(i.vagas) || 0));\n  const c = Math.min(v, Math.max(0, Math.round(Number(i.vagas_cobertas) || 0)));\n  if (v === 0) return 'o anúncio não informa vaga de garagem';\n  const qtd = v === 1 ? '1 vaga' : `${v} vagas`;\n  if (c === v) return v === 1 ? '1 vaga, coberta' : `${qtd}, as ${v} cobertas`;\n  if (c === 0) return `${qtd} (o anúncio não diz se ${v === 1 ? 'é coberta' : 'são cobertas'})`;\n  return `${qtd}, ${c === 1 ? '1 coberta' : c + ' cobertas'} (o anúncio não diz se ${v - c === 1 ? 'a outra é coberta' : 'as outras são cobertas'})`;\n}\n// Status diferente de disponível: frase por status, para a IA explicar e oferecer parecidos.\nconst AVISO_STATUS = {\n  vendido: 'Este imóvel já foi vendido.',\n  reservado: 'Este imóvel está reservado para outro cliente.',\n  alugado: 'Este imóvel já está alugado (tem inquilino).',\n};\n// Tudo menos coordenadas e campos internos. Vendido/reservado/alugado volta com o status,\n// para o agente explicar e oferecer parecidos.\nconst { lat, lng, loteamento_slug, ...detalhes } = i;\nreturn { json: {\n  fonte: catalogo.fonte ?? 'site',\n  imovel: { ...detalhes, preco_formatado: precoFormatado(i), vagas_resumo: vagasResumo(i) },\n  aviso: i.status !== 'disponivel'\n    ? (AVISO_STATUS[i.status] ?? `Este imóvel está ${i.status}.`) +\n      ' Não ofereça como disponível: diga isso ao cliente e ofereça buscar parecidos.'\n    : null,\n} };\n"
+      }
+    }
+  ],
+  "connections": {
+    "Chamado por outro workflow": {
+      "main": [
+        [
+          {
+            "node": "Catálogo do site",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catálogo do site": {
+      "main": [
+        [
+          {
+            "node": "Detalhar imóvel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -34,7 +34,7 @@ for i in 1 2 3; do
 docker exec $T rm -f /tmp/cred.json
 if ! echo "$R" | grep -q "Successfully"; then echo "ABORTANDO: credenciais não importaram"; docker rm -f $T >/dev/null; exit 1; fi
 docker exec $T mkdir -p /tmp/wf
-for f in tool-buscar-imoveis-fake tool-ver-imovel-fake testes-buscar-imoveis-fake agente-terra-firme-v1; do
+for f in tool-buscar-imoveis tool-ver-imovel testes-buscar-imoveis agente-terra-firme-v1; do
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error'"
 done

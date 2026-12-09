@@ -299,8 +299,8 @@ estiver estável e, durante o desenvolvimento, limpar execuções antigas automa
 **Fase 6, etapa 2 (07/12): a rota está publicada** em
 `https://imobiliaria.selucia.workers.dev/api/imoveis.json` (deploy autorizado pelo usuário em 07/12,
 versão do Worker `cd57f7c5…`, commit do site `9111cb3`). Conferido no ar: `versao` 1, `total` 12,
-`Cache-Control: public, max-age=300`, `Content-Type: application/json`. O agente ainda usa o catálogo
-fake até a etapa 3.
+`Cache-Control: public, max-age=300`, `Content-Type: application/json`. **Etapa 3 (09/12): o agente
+lê este catálogo** nas ferramentas `buscar_imoveis` e `ver_imovel` (seção 4.3). O catálogo fake saiu.
 
 - **Repositório do site:** pasta `site-imobiliaria`, ao lado desta (remote
   `github.com/jhonnalves/terra-firme-imobiliaria`, pacote `terra-firme-imoveis`). O nome da pasta é
@@ -400,31 +400,37 @@ Requisitos (todos atendidos na etapa 2):
 agente não usa nenhum dos dois); `foto_principal` agora tem a largura e a extensão (o exemplo antigo,
 `/fotos/8363711`, daria 404: o arquivo real é `/fotos/8363711-960.webp`); `vagas_cobertas` é novo.
 
-### 4.3 Etapa 3: troca no agente (a fazer; o site já está publicado)
+### 4.3 Etapa 3: troca no agente (feita em 09/12)
 
-Trocar o nó do catálogo fake por um HTTP Request para `${SITE_URL}/api/imoveis.json`. O "Filtrar
-imóveis" e o "Ver imóvel" continuam lendo o mesmo formato, mas precisam de ajustes:
+Detalhes, testes e o roteiro de reteste estão em `docs/COMO-FUNCIONA.md`, seção "Fase 6, etapa 3".
 
-- **`terreno` como tipo próprio:** hoje o `TIPO` do filtro traduz "terreno" para `lote_loteamento`, e
-  um terreno avulso do site ficaria de fora. Decidir se "terreno" busca os dois.
-- **Aceitar o status `alugado`:** o filtro já só oferece `disponivel`; conferir que o `ver_imovel`
-  explica `alugado` como explica `vendido` e `reservado` (o aviso usa o próprio status).
-- **MCMV agora vem do site:** `elegivel_mcmv` vem da característica "Minha Casa Minha Vida", hoje no
-  TF-0131 (apartamento de R$ 245 mil em Castanhal) e no TF-0142 (casa de R$ 385 mil em Bragança).
-  Critério no site: à venda e dentro do teto da faixa 3, R$ 400 mil desde mar/2026 (Conselho Curador
-  do FGTS; fonte: Agência Gov).
-- **Roteiro de reteste novo:** as mensagens dos retestes (FAKE-0001, casa em Bragança por R$ 185 mil)
-  não servem mais. Com os dados reais, a única casa à venda em Bragança é o TF-0142, de R$ 385 mil:
-  "casa em Bragança até 200 mil pelo Minha Casa Minha Vida" agora **volta vazia, e isso está certo**.
-  Montar o roteiro da etapa 3 a partir do JSON publicado (ex.: casa em Bragança sem teto de valor ou
-  até 400 mil; MCMV em Castanhal; aluguel em Belém; temporada em Salinópolis, para ver a diária; um
-  vendido, TF-0098, e um reservado, TF-0171, pelo código).
-- **Preço de temporada é por diária:** `precoFormatado` hoje só acrescenta "/mês" no aluguel; o
-  TF-0150 (R$ 950) sairia sem "/diária".
-- **`vagas_cobertas`:** campo novo, chega no `ver_imovel` (que devolve tudo menos coordenadas). Usar
-  para resolver o "2 vagas cobertas" inventado (fase 5).
-- **Testes:** os testes offline e o `fumaca-fase4.sh` usam `FAKE-0001`/`FAKE-0002`; manter um catálogo
-  fixo para os testes e um teste novo com uma amostra do JSON real.
+- **Nó:** o "Catálogo FAKE" virou o HTTP Request **"Catálogo do site"**, o mesmo nas duas
+  ferramentas. Ele faz GET em `CATALOGO_URL`, se existir, senão em `${SITE_URL}/api/imoveis.json`.
+  `CATALOGO_URL` só existe nos testes. Configuração:
+  - **timeout de 5 s, 1 nova tentativa depois de 1 s** (uns 11 s no pior caso);
+  - resposta como texto em `corpo`;
+  - erro segue pela saída normal.
+- **Falha do site** (fora do ar, timeout, HTTP 4xx/5xx, HTML, JSON inválido, `versao !== 1`, sem
+  `imoveis`): a ferramenta devolve `catalogo_indisponivel` com a mensagem para a IA (não citar imóvel,
+  passar o link do site) e o motivo técnico em `detalhe`.
+  - **Mudou a decisão da 4.2:** "`versao !== 1` → erro alto" virou "→ erro claro devolvido para a
+    IA". Uma exceção chegava ao modelo como texto técnico solto, e a resposta ao cliente ficava por
+    conta dele.
+  - A garantia `catalogo_pelo_codigo`, no "Resposta da IA", troca qualquer resposta que cite código
+    ou preço por uma frase fixa com o link.
+- **Terreno:** "terreno" e "lote" buscam `terreno` **e** `lote_loteamento`. Só "loteamento" explícito
+  fica com `lote_loteamento`.
+- **`alugado`:** fora da busca, como vendido e reservado. O `ver_imovel` explica com uma frase por
+  status.
+- **MCMV:** vem do site (`elegivel_mcmv`), hoje no TF-0131 e no TF-0142.
+- **Preço de temporada** com "/diária".
+- **`vagas_cobertas`:** o `ver_imovel` devolve `vagas_resumo` pronto. O 0 quer dizer "não diz", e
+  não "descoberta".
+- **Testes sem internet:** cópia fixa do JSON em `testes/fixtures/imoveis-v1.json`. No integrado, um
+  servidor falso dentro do n8n descartável (`testes/servidor-catalogo-falso.js`) testa o nó HTTP de
+  verdade, inclusive fora do ar, `versao` 2, HTML, HTTP 500 e lentidão.
+- **Roteiro de reteste novo:** com os dados reais, "casa em Bragança até 200 mil" volta vazia, e isso
+  está certo. As mensagens dos retestes antigos (FAKE-0001) não servem mais.
 
 ---
 

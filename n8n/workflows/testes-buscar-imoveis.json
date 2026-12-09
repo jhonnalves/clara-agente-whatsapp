@@ -1,6 +1,6 @@
 {
   "id": "TFtestesBuscaImoveis",
-  "name": "TF | testes buscar_imoveis (FAKE)",
+  "name": "TF | testes buscar_imoveis",
   "active": false,
   "settings": {
     "executionOrder": "v1",
@@ -30,7 +30,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Casos de teste da ferramenta buscar_imoveis (catálogo FAKE com 2 imóveis).\nconst c = (caso, descricao, esperado, params) => ({ json: { caso, descricao, esperado, ...params } });\nreturn [\n  c('T1', 'sem filtros',                       ['FAKE-0001', 'FAKE-0002'], {}),\n  c('T2', 'compra',                            ['FAKE-0001'], { finalidade: 'compra' }),\n  c('T3', 'aluguel em Belém',                  ['FAKE-0002'], { finalidade: 'aluguel', cidade: 'Belém' }),\n  c('T4', 'compra MCMV até 200 mil, Bragança', ['FAKE-0001'], { finalidade: 'compra', financiamento: 'mcmv', preco_max: 200000, cidade: 'Bragança' }),\n  c('T5', 'compra até 150 mil',                [],            { finalidade: 'compra', preco_max: 150000 }),\n  c('T6', 'temporada',                         [],            { finalidade: 'temporada' }),\n  c('T7', 'cidade sem acento (\"braganca\")',    ['FAKE-0001'], { cidade: 'braganca' }),\n  c('T8', 'aluguel com 3+ quartos',            [],            { finalidade: 'aluguel', quartos_min: 3 }),\n  c('T9', 'aluguel exigindo financiamento',    [],            { finalidade: 'aluguel', financiamento: 'financiamento' }),\n  c('T10', 'finalidade inválida (\"permuta\")',  'erro',        { finalidade: 'permuta' }),\n];\n"
+        "jsCode": "// Casos de teste da ferramenta buscar_imoveis no CATÁLOGO REAL (fase 6, etapa 3).\n// No n8n descartável, o catálogo vem de uma CÓPIA FIXA (testes/fixtures/imoveis-v1.json, servida\n// por um servidor falso dentro do container): os resultados não mudam quando o site muda.\n// Disponíveis: 10 (TF-0098 vendido e TF-0171 reservado ficam de fora). Ordem: destaque, depois preço.\nconst c = (caso, descricao, esperado, params) => ({ json: { caso, descricao, esperado, ...params } });\nreturn [\n  c('T1', 'casa à venda em Bragança até 400 mil',  ['TF-0142'], { finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 400000 }),\n  c('T2', 'MCMV em Castanhal',                      ['TF-0131'], { finalidade: 'compra', financiamento: 'mcmv', cidade: 'Castanhal' }),\n  c('T3', 'aluguel em Belém',                       ['TF-0163'], { finalidade: 'aluguel', cidade: 'Belém' }),\n  c('T4', 'temporada em Salinópolis',               ['TF-0150'], { finalidade: 'temporada', cidade: 'Salinópolis' }),\n  c('T5', 'casa em Bragança até 200 mil (vazia)',   [],          { finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 200000 }),\n  c('T6', 'terreno em Bragança: lote entra, reservado não', ['TF-0170'], { tipo: 'terreno', cidade: 'Bragança' }),\n  c('T7', 'cidade sem acento (\"braganca\"), aluguel', ['TF-0156', 'TF-0109'], { finalidade: 'aluguel', cidade: 'braganca' }),\n  c('T8', 'compra em Capanema (só o vendido): vazia', [],         { finalidade: 'compra', cidade: 'Capanema' }),\n  c('T9', 'aluguel exigindo financiamento',         [],          { finalidade: 'aluguel', financiamento: 'financiamento' }),\n  c('T10', 'finalidade inválida (\"permuta\")',       'erro',      { finalidade: 'permuta' }),\n];\n"
       }
     },
     {
@@ -48,7 +48,7 @@
           "__rl": true,
           "value": "TFtoolBuscarImoveis",
           "mode": "id",
-          "cachedResultName": "TF | tool buscar_imoveis (FAKE)"
+          "cachedResultName": "TF | tool buscar_imoveis"
         },
         "workflowInputs": {
           "mappingMode": "defineBelow",
