@@ -11,7 +11,7 @@
    - diagnóstico de lentidão.
 2. **Fase 6 (imóveis reais):** a rota `/api/imoveis.json` está **publicada** em
    `https://imobiliaria.selucia.workers.dev/api/imoveis.json` (repo do site
-   `C:\Users\jhonatan\Desktop\site-imobiliaria`, commit `9111cb3`, deploy de 07/12). Próximo: etapa 3,
+   `../site-imobiliaria`, commit `9111cb3`, deploy de 07/12). Próximo: etapa 3,
    troca do catálogo fake pelo HTTP Request, com os ajustes listados em `ARQUITETURA.md` seção 4.3
    (terreno, alugado, MCMV, diária, `vagas_cobertas`) e um **roteiro de reteste novo**: com os dados
    reais, "casa em Bragança até 200 mil" volta vazia (a única custa R$ 385 mil). O novo catálogo precisa manter

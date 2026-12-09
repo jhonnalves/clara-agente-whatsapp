@@ -242,7 +242,7 @@ A mensagem só passa se **todas** forem verdadeiras. Na dúvida, descarta.
   interno (`123456789@lid`) em vez do telefone. Nesse caso o número real vem em `key.remoteJidAlt`
   ou `key.senderPn`. O filtro tenta esses campos; **se não achar telefone, descarta.**
 - **Nono dígito**: no Brasil, o WhatsApp às vezes identifica `55 91 9XXXX-XXXX` sem o 9
-  (`559184320122` em vez de `5591984320122`). O filtro compara as duas formas, para seu número não ser
+  (`559100000099` em vez de `5591900000099`, números fictícios). O filtro compara as duas formas, para seu número não ser
   bloqueado por engano.
 
 ### 3.3 Rascunho do código do nó
@@ -302,7 +302,7 @@ versão do Worker `cd57f7c5…`, commit do site `9111cb3`). Conferido no ar: `ve
 `Cache-Control: public, max-age=300`, `Content-Type: application/json`. O agente ainda usa o catálogo
 fake até a etapa 3.
 
-- **Repositório do site:** `C:\Users\jhonatan\Desktop\site-imobiliaria` (remote
+- **Repositório do site:** pasta `site-imobiliaria`, ao lado desta (remote
   `github.com/jhonnalves/terra-firme-imobiliaria`, pacote `terra-firme-imoveis`). O nome da pasta é
   diferente do nome do repositório.
 - **Como o site é feito:** Next.js 16 com `output: "export"` (todo estático), servido por um Worker
