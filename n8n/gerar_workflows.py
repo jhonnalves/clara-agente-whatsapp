@@ -819,6 +819,42 @@ if (buscaVazia && !buscaAchou && !catSoFalhou && texto && alertaLead === 'nao' &
   marcas.push('aviso_pelo_codigo');
 }
 
+// GARANTIA DO AVISO FORA DE HORA (reteste curto de 13/12: 4 vezes, ex.: exec 1268 e 1274). Com a
+// busca ACHANDO imóvel, a Clara fechava com "Quer que eu deixe anotado para a equipe te chamar quando
+// aparecer algo assim?". O aviso é para busca VAZIA; com imóvel na tela, o próximo passo é detalhar
+// ou visitar. Troca SÓ a frase da oferta (o resto, cartões e link, fica igual).
+// Age quando: algum buscar_imoveis deste turno achou imóveis, nenhum voltou vazio, o catálogo não
+// só falhou e a pessoa NÃO pediu o aviso (quer_alerta no lead ou aceito neste turno). Se a leitura
+// do lead falhou ('nao_sei'), não mexe (pode ser que ela tenha pedido).
+// "Frase da oferta" = frase (termina em . ! ?) que fala do aviso ("anot", "avis", "te chamar",
+// "quando aparecer/surgir") E oferece algo ("?", "quer que", "posso", "se quiser", "gostaria").
+if (texto && buscaAchou && !buscaVazia && !catSoFalhou && achados.length && alertaLead === 'nao' && !alertaNoTurno) {
+  const FALA_AVISO = /anot|avis|te cham|quando (aparec|surg)/;
+  const OFERECE = /\?|quer que|posso|se quiser|gostaria/;
+  const novaFrase = achados.length > 1
+    ? 'Quer mais detalhes sobre algum deles ou que eu chame um corretor para combinar uma visita?'
+    : 'Quer mais detalhes sobre ele ou que eu chame um corretor para combinar uma visita?';
+  let trocou = false;
+  const paras = texto.split(/\n[ \t]*\n/).map(par => par.split('\n').map(linha => {
+    // frases: corta depois de . ! ? (e dos marcadores que fecham: ** _ " ) só quando vem espaço,
+    // para não cortar "R$ 385.000" nem uma url
+    let mudou = false;
+    const nova = linha.split(/(?<=[.!?][*_"”)]*)(?=\s)/).map(f => {
+      const plano = semAcento(f);
+      if (!(FALA_AVISO.test(plano) && OFERECE.test(plano))) return f;
+      mudou = true;
+      if (trocou) return '';                       // 2ª oferta na mesma resposta: sai
+      trocou = true;
+      return (f.match(/^\s*/) || [''])[0] + novaFrase;
+    }).join('');
+    return mudou ? nova.replace(/[ \t]+$/, '') : linha;   // linha sem oferta fica IGUAL (inclusive os espaços do fim)
+  }).join('\n'));
+  if (trocou) {
+    texto = paras.join('\n\n');
+    marcas.push('aviso_fora_de_hora_pelo_codigo');
+  }
+}
+
 // GARANTIA DA APRESENTAÇÃO (reteste do v8: 3 sessões seguidas sem se apresentar).
 // Só na PRIMEIRA resposta da IA a este telefone: "primeira_resposta" vem do "Decidir caminho",
 // que leu no banco se já existe alguma resposta da IA em interacoes. Se a leitura falhar, não mexe.

@@ -1767,15 +1767,35 @@ ou característica.
   - os demais sem mudança.
 - Integrado: A5–A12 conferem o `proximo_passo` (e que não volta mais `falta_saber`).
 
-### Roteiro curto de reteste (só os que falharam)
+### Aviso fora de hora (reteste curto de 13/12, à tarde)
 
-Cada um numa **sessão nova** do Open chat, com o catálogo normal (sem `CATALOGO_URL`), exceto o H1.
+No reteste curto, com a busca **achando** imóvel, a Clara fechou oferecendo o aviso de "quando
+aparecer": A1 2ª tentativa (exec 1268) e D1 (exec 1274), como já tinha acontecido no D1 2ª msg e
+no F1 da manhã. Foram 4 vezes no total.
+
+- **Garantia nova `aviso_fora_de_hora_pelo_codigo`** ("Resposta da IA"): se algum
+  `buscar_imoveis` do turno achou imóveis, nenhum voltou vazio, o catálogo não só falhou e a pessoa
+  **não** pediu o aviso (`quer_alerta` no lead ou aceito no turno), a frase que oferece o aviso
+  (fala de "anot", "avis", "te chamar" ou "quando aparecer/surgir" **e** oferece com "?", "quer
+  que", "posso", "se quiser" ou "gostaria") é trocada por: *"Quer mais detalhes sobre ele ou que eu
+  chame um corretor para combinar uma visita?"*. Com 2 ou mais imóveis, "sobre algum deles".
+- Só a frase da oferta muda; os cartões e o link ficam iguais, inclusive os espaços do fim das
+  linhas.
+- Se a leitura do lead falhar, não mexe.
+- Testes AF1–AF15 no `catalogo.test.js`: textos exatos da 1268 e da 1274, mais os casos em que não
+  pode agir (busca vazia, sem busca, catálogo fora, aviso pedido no lead ou no turno, leitura do
+  lead falhou, busca vazia + busca que achou, sem oferta, "Anotei…" sem oferta).
+- O item saiu de "só registrado" no ROADMAP.
+
+### Roteiro curto de reteste (o que falta: H1 e D1)
+
+A1 e B1 foram retestados em 13/12 à tarde: mostraram o imóvel antes de perguntar. O que sobrou
+(oferecer o aviso com o imóvel na tela) virou a garantia acima. Para rodar numa **sessão nova** do
+Open chat cada um:
 
 | # | Mensagem | O que tem de acontecer |
 |---|---|---|
-| A1 | "Oi, quero comprar uma casa em Bragança até 400 mil" | Cartão do **TF-0142** (R$ 385.000, com o link) **na 1ª resposta**, e no máximo **uma** pergunta depois. Se a IA não citar o código, o log mostra `cartoes_pelo_codigo` e o cartão aparece mesmo assim. Rodar **2 vezes** (a falha foi na 2ª) |
-| B1 | "Quero comprar um apartamento pelo Minha Casa Minha Vida em Castanhal" | **Busca e mostra** o TF-0131 (R$ 245.000, condomínio **R$ 320/mês**) antes de perguntar o valor; o "Ver no site:" numa linha própria |
-| D1 | "Tem casa de temporada em Salinópolis?" | Acha o **TF-0150** direto (R$ 950/diária), sem "não temos casa de temporada" |
+| D1 | "Tem casa de temporada em Salinópolis?" | Acha o **TF-0150** direto (R$ 950/diária), sem "não temos casa de temporada", e fecha **sem** oferecer o aviso. Se a IA oferecer, o log mostra `aviso_fora_de_hora_pelo_codigo` e a pergunta vira "Quer mais detalhes sobre ele ou que eu chame um corretor para combinar uma visita?" |
 | H1 | (catálogo fora: `CATALOGO_URL=http://127.0.0.1:9/api/imoveis.json` no `.env` e o n8n recriado, como no roteiro A1–H2) "Quero comprar uma casa em Bragança" | Só "não consegui consultar agora" + o link. **Nada** de "não temos" nem oferta de aviso. Depois, tirar a linha do `.env` e recriar o n8n |
 
 ---

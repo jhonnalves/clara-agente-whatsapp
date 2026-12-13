@@ -165,6 +165,78 @@ tabela([
     r => r.tools.includes('link_pelo_codigo') && r.tools.includes('aviso_pelo_codigo') && !r.tools.includes('catalogo_pelo_codigo')],
 ]);
 
+// ---- reteste curto de 13/12: aviso fora de hora (a busca ACHOU e a resposta oferece o aviso) ----
+const URL50 = SITE + '/imoveis/TF-0150';
+const TF0150 = { codigo: 'TF-0150', titulo: 'Casa pé na areia para temporada no Atalaia', cidade: 'Salinópolis', bairro: 'Atalaia',
+  preco_formatado: 'R$ 950/diária', condominio_formatado: null, quartos: 3, area_util: 180, url: URL50 };
+const UM = 'Quer mais detalhes sobre ele ou que eu chame um corretor para combinar uma visita?';
+const VARIOS = 'Quer mais detalhes sobre algum deles ou que eu chame um corretor para combinar uma visita?';
+// Textos EXATOS (output do agente, antes do "Formatar para WhatsApp"), com os dois espaços no fim das linhas.
+const MSG_1268 = 'Oi! Sou a Clara, assistente virtual da Terra Firme.\n\nEncontrei uma casa que pode ser do seu interesse:\n\n**TF-0142** – Casa com varanda e quintal no Riozinho  \nBairro: Riozinho, Bragança  \nPreço: R$ 385.000  \n🔗 https://imobiliaria.selucia.workers.dev/imoveis/TF-0142  \n\nQuer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?';
+const MSG_1274 = 'Oi! Sou a Clara, assistente virtual da Terra Firme.\n\nEncontramos uma casa de temporada em Salinópolis:\n\n**TF-0150 – Casa pé na areia para temporada no Atalaia**  \n- Diária: R$ 950  \n- Bairro: Atalaia  \n- 3 quartos  \n- Área: 180 m²  \n- Link: https://imobiliaria.selucia.workers.dev/imoveis/TF-0150  \n\nQuer que eu deixe anotado para a equipe te chamar quando aparecer outra casa de temporada em Salinópolis?';
+const LEAD_1268 = JSON.stringify([{ ok: true, proximo_passo: 'Se você ainda não mostrou imóveis nesta conversa, chame buscar_imoveis...' }]);
+const NOVO = { quer_alerta: false, primeira_resposta: true };
+const VELHO = { quer_alerta: false, primeira_resposta: false };
+// "Decidir caminho" que falha na leitura: alertaLead fica 'nao_sei'
+const respSemLead = (output, passos) => rodar(code(main, 'Resposta da IA'), {
+  $env: { LLM_MODEL: 'm', SITE_URL: SITE }, $json: { output, intermediateSteps: passos },
+  $: nome => { if (nome === 'Decidir caminho') throw new Error('sem dados'); return { isExecuted: false }; } }).json;
+const OFERTA_1268 = 'Quer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?';
+tabela([
+  ['AF1', '#1268 exato: troca SÓ a pergunta do aviso (1 imóvel = "sobre ele"); o resto, inclusive os espaços do fim, fica igual',
+    () => resp(MSG_1268, [passo('atualizar_lead', LEAD_1268), passo('buscar_imoveis', busca(TF0142))], NOVO),
+    r => r.output === MSG_1268.replace(OFERTA_1268, UM) && r.tools.includes('aviso_fora_de_hora_pelo_codigo') &&
+         !r.tools.includes('cartoes_pelo_codigo') && !r.tools.includes('link_imovel_pelo_codigo') && !r.tools.includes('apresentacao_pelo_codigo')],
+  ['AF2', '#1274 exato: "…quando aparecer outra casa de temporada em Salinópolis?" → "sobre ele"',
+    () => resp(MSG_1274, [passo('buscar_imoveis', busca(TF0150))], NOVO),
+    r => r.output === MSG_1274.replace('Quer que eu deixe anotado para a equipe te chamar quando aparecer outra casa de temporada em Salinópolis?', UM) &&
+         r.tools.includes('aviso_fora_de_hora_pelo_codigo')],
+  ['AF3', '2 imóveis achados → "sobre algum deles"',
+    () => resp('*TF-0131* – Apto\n\n*TF-0163* – Apto\n\nQuer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?',
+      [passo('buscar_imoveis', busca(TF0131, TF0163))], VELHO),
+    r => r.output.endsWith('\n\n' + VARIOS) && !r.output.includes('anotado')],
+  ['AF4', 'F1 da manhã: corretor OU aviso na mesma pergunta → vira a frase nova',
+    () => resp('*TF-0142* – Casa ' + URL42 + '\n\nQuer que eu chame um corretor para conversar sobre esse lote ou deixar um aviso para a equipe te chamar quando surgir algo parecido?',
+      [passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => r.output === '*TF-0142* – Casa ' + URL42 + '\n\n' + UM],
+  ['AF5', 'oferta depois de outra frase na mesma linha: só a frase da oferta muda',
+    () => resp('*TF-0142* – Casa ' + URL42 + '\n\nGostou da casa? Se quiser, posso deixar anotado para a equipe te chamar quando aparecer algo assim.',
+      [passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => r.output === '*TF-0142* – Casa ' + URL42 + '\n\nGostou da casa? ' + UM],
+  ['AF6', 'duas ofertas na mesma resposta → a frase nova entra uma vez só',
+    () => resp('*TF-0142* – Casa ' + URL42 + '\n\nPosso deixar um aviso quando surgir algo parecido.\n\nQuer que eu deixe anotado?',
+      [passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => (r.output.match(/Quer mais detalhes/g) || []).length === 1 && !/aviso|anotado/.test(r.output)],
+  // ---- não age ----
+  ['AF7', 'busca VAZIA → não age (aí o aviso é o certo)',
+    () => resp('Não temos casa assim. ' + SITE + '\n\n' + OFERTA_1268, [passo('buscar_imoveis', VAZIA)], VELHO),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output.includes(OFERTA_1268)],
+  ['AF8', 'sem busca no turno (só ver_imovel, ex.: E1 vendido) → não age',
+    () => resp('O TF-0098 já foi vendido. ' + OFERTA_1268, [passo('ver_imovel', JSON.stringify([{ imovel: { codigo: 'TF-0098', status: 'vendido', url: SITE + '/imoveis/TF-0098' }, aviso: 'x' }]))], VELHO),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output.includes(OFERTA_1268)],
+  ['AF9', 'catálogo fora do ar → não age (a garantia do catálogo cuida)',
+    () => resp('Não consegui consultar. ' + OFERTA_1268, [passo('buscar_imoveis', FORA)], VELHO),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output === FRASE],
+  ['AF10', 'a pessoa JÁ pediu o aviso (quer_alerta = true no lead) → não age',
+    () => resp(MSG_1268, [passo('buscar_imoveis', busca(TF0142))], { quer_alerta: true, primeira_resposta: false }),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output === MSG_1268],
+  ['AF11', 'a pessoa pediu o aviso NESTE turno (atualizar_lead com quer_alerta = true) → não age',
+    () => resp(MSG_1268, [passo('buscar_imoveis', busca(TF0142)), passo('atualizar_lead', LEAD_1268, { quer_alerta: true })], VELHO),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output === MSG_1268],
+  ['AF12', 'leitura do lead falhou (não dá para saber se pediu) → não age',
+    () => respSemLead(MSG_1268, [passo('buscar_imoveis', busca(TF0142))]),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo') && r.output === MSG_1268],
+  ['AF13', 'uma busca vazia e outra que achou no mesmo turno → não age (o aviso pode ser da vazia)',
+    () => resp(MSG_1268, [passo('buscar_imoveis', VAZIA), passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => !r.tools.includes('aviso_fora_de_hora_pelo_codigo')],
+  ['AF14', 'busca achou e a resposta NÃO oferece aviso → não mexe',
+    () => resp('*TF-0142* – Casa R$ 385.000 ' + URL42 + '\n\nQuer marcar uma visita?', [passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => r.output === '*TF-0142* – Casa R$ 385.000 ' + URL42 + '\n\nQuer marcar uma visita?' && !r.tools.includes('aviso_fora_de_hora_pelo_codigo')],
+  ['AF15', '"anot…" sem oferta (ex.: "Anotei sua preferência.") → não mexe',
+    () => resp('*TF-0142* – Casa ' + URL42 + '\n\nAnotei sua preferência.', [passo('buscar_imoveis', busca(TF0142))], VELHO),
+    r => r.output.endsWith('Anotei sua preferência.') && !r.tools.includes('aviso_fora_de_hora_pelo_codigo')],
+]);
+
 // ---- descrições das ferramentas no fluxo principal ----
 const ferr = nome => main.nodes.find(n => n.name === nome);
 const desc = nome => ferr(nome).parameters.description;
