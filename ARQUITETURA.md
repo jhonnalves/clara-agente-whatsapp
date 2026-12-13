@@ -420,6 +420,10 @@ Detalhes, testes e o roteiro de reteste estão em `docs/COMO-FUNCIONA.md`, seç�
     ou preço por uma frase fixa com o link.
 - **Terreno:** "terreno" e "lote" buscam `terreno` **e** `lote_loteamento`. Só "loteamento" explícito
   fica com `lote_loteamento`.
+- **Casa (13/12):** "casa" busca `casa` **e** `casa_praia`; só "casa de praia" explícito fica com
+  `casa_praia`. Sinônimos: "chácara"/"fazenda" = `sitio`; "loja"/"sala comercial"/"comercial" =
+  `ponto_comercial`.
+- **Condomínio e IPTU** saem formatados com "/mês" (`condominio_formatado`, `iptu_formatado`).
 - **`alugado`:** fora da busca, como vendido e reservado. O `ver_imovel` explica com uma frase por
   status.
 - **MCMV:** vem do site (`elegivel_mcmv`), hoje no TF-0131 e no TF-0142.

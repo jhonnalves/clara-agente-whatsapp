@@ -1635,6 +1635,151 @@ umas 20 a 30.
 
 ---
 
+## Reteste da etapa 3 (13/12)
+
+**Contexto.** O usuário rodou o roteiro A1–H2 no Open chat em 13/12 (execuções do principal de 1219 a
+1259), com prompt v9.1 e o catálogo real. H1 e H2 foram rodados com `CATALOGO_URL` apontando para uma
+porta sem nada escutando. **Resultado: 8 de 12.** Em **nenhum** caso a Clara inventou imóvel, preço
+ou característica.
+
+| # | Exec. | Resultado | O que aconteceu |
+|---|---|---|---|
+| A1 | 1219 / 1222 → 1227 | ❌ | 1ª tentativa (1219): mostrou o cartão do TF-0142 certo, mas emendou duas perguntas numeradas. 2ª tentativa (1222): a busca achou o TF-0142 e a resposta **só perguntou o prazo**; depois (1225) perguntou o pagamento; o cartão só veio quando a pessoa perguntou "Mas o que você encontrou?" (1227) |
+| A2 | 1228 | ✅ | "2 vagas, as duas cobertas" (veio do `ver_imovel`) |
+| B1 | 1230 → 1232 | ❌ | Chamou **só** `atualizar_lead` (compra, apartamento, Castanhal, mcmv), sem buscar, e perguntou a faixa de valor. Com "Até 300 mil", mostrou o TF-0131, mas o "Ver no site:" colou na linha do condomínio, e o condomínio saiu sem "/mês" |
+| C1 | 1234 | ✅ | TF-0163, R$ 2.600/mês. Os mesmos dois defeitos de acabamento do B1 (link colado, condomínio sem "/mês") |
+| D1 | 1237 → 1239 | ❌ | "Casa de temporada em Salinópolis" voltou **vazia** (o TF-0150 é `casa_praia`). A IA disse "não temos casa de temporada, mas temos uma casa de praia". Na 2ª mensagem, mostrou o TF-0150 com "/diária", num cartão espremido numa linha só, e ofereceu o aviso mesmo tendo achado |
+| D2 | 1241 | ✅ | "3 vagas, mas não especifica se são cobertas". Emendou "Para quando você pensa em viajar?" |
+| E1 | 1243 | ✅ | "Já foi vendido" + oferece buscar. Fechou com **duas** ofertas (buscar e aviso) |
+| E2 | 1245 | ✅ | "Reservado para outro cliente". Também com duas ofertas no fim |
+| F1 | 1247 → 1248 | ✅ | Perguntou "comprar, alugar ou temporada?" antes; com "Comprar", mostrou o TF-0170 (o TF-0171 reservado ficou de fora). Ofereceu o aviso mesmo tendo achado |
+| G1 | 1250 | ✅ | Vazia, com o link e só a alternativa que existe (o lote de Bragança) + oferta do aviso |
+| H1 | 1256 | ❌ | Disse certo que não conseguiu consultar e passou o link, mas emendou "No momento não temos o que você pediu (casa para comprar em Bragança), mas se quiser, posso deixar um aviso…" |
+| H2 | 1259 | ✅ | A IA citou o "TF‑0142" (com o hífen U+2011), e a garantia `catalogo_pelo_codigo` trocou a resposta pela frase fixa |
+
+### Achado 1: "modo questionário" (A1 2ª tentativa e B1)
+
+**Causa confirmada** (comparando as execuções no banco do n8n):
+
+| Exec. | Ferramentas, na ordem | Último retorno antes da resposta | Resposta |
+|---|---|---|---|
+| 1219 (boa) | `buscar_imoveis` → TF-0142; `atualizar_lead` | `{"ok":true,"falta_saber":["forma de pagamento","para quando precisa"]}` | cartão + **as duas** pendências como perguntas numeradas |
+| 1222 (ruim) | **idêntico**: mesmas entradas, mesmos retornos | o mesmo `falta_saber` | **só** "Para quando você pensa em fechar negócio?" |
+| 1225 | `atualizar_lead` (prazo) | `{"ok":true,"falta_saber":["forma de pagamento"]}` | só a pergunta do pagamento |
+| 1230 (B1) | só `atualizar_lead` (não buscou) | `{"ok":true,"falta_saber":["faixa de valor","para quando precisa"]}` | só a pergunta do valor |
+| 1234 (C1) | `atualizar_lead` **antes**, depois `buscar_imoveis` | o da busca (TF-0163) | cartão + **uma** pergunta (o valor) |
+
+- Nas respostas ruins, o último retorno que a IA leu era o `falta_saber`, e a resposta foi exatamente
+  perguntar o 1º item da lista.
+- Na 1219, com a mesma entrada, ela também perguntou os itens da lista, só que depois do cartão.
+- Quando a busca veio **depois** do `atualizar_lead` (1234), o cartão saiu.
+- A lista funcionava como uma ordem: "pergunte isto".
+- A 1222 mostra também que, com os mesmos dados, o modelo às vezes simplesmente não mostra o cartão.
+  Por isso a correção tem duas partes.
+
+**Correção:**
+- **(a) Retorno do `atualizar_lead`:** sai a lista `falta_saber`. Entra **uma** orientação em texto,
+  `proximo_passo`, que manda buscar e mostrar antes e cita **um** item só, na ordem finalidade,
+  cidade, valor, pagamento, prazo. O texto exato que a IA recebe:
+  - falta a finalidade: *"Falta saber se é compra, aluguel ou temporada: pergunte só isso, numa
+    pergunta curta, e depois busque."*
+  - falta outra coisa (o item muda: "a cidade ou o bairro", "a faixa de valor", "a forma de
+    pagamento", "para quando precisa"): *"Se você ainda não mostrou imóveis nesta conversa, chame
+    buscar_imoveis com o que a pessoa já disse e mostre o que encontrou ANTES de fazer qualquer
+    pergunta. Depois de mostrar, se quiser refinar, faça UMA pergunta só, sobre a faixa de valor. Não
+    pergunte o resto agora."*
+  - nada falta: *"O perfil está completo: não precisa perguntar mais nada sobre ele."*
+  - Sem "Perfil salvo." no começo: o prompt pede para não comentar que salvou, e a frase poderia
+    puxar um "salvei seu perfil".
+  - A descrição da ferramenta passou a dizer "Devolve ok e proximo_passo (siga essa orientação:
+    mostrar imóveis vem antes de perguntar)".
+- **(b) Garantia `cartoes_pelo_codigo`** ("Resposta da IA"): se o `buscar_imoveis` **deste turno**
+  devolveu imóveis e a resposta não cita nenhum dos códigos (hífen normalizado), entram os cartões
+  da última busca que achou algo, até 3, cada um com o link.
+  - Formato do cartão: `*código* – título` / `bairro, cidade · preço` /
+    `quartos · área · condomínio` / `Ver no site: url`.
+  - Introdução: "Encontrei esta opção:" ou "Encontrei estas opções:".
+  - Se o texto termina numa pergunta, os cartões entram **antes** dela (mostrar vem antes de
+    perguntar); senão, no fim.
+  - A resposta da 1222 passaria a ser: apresentação + "Encontrei esta opção:" + cartão do TF-0142 +
+    "Para quando você pensa em fechar negócio?" (teste K2).
+  - **Limite:** o B1 (1230) não chamou `buscar_imoveis`, então a garantia não tem o que mostrar.
+    Para esse caso vale a parte (a).
+
+### Achado 2: "casa" não achava "casa de praia" (D1)
+
+- **Causa:** o mapa de tipos levava "casa" só para `casa`. O TF-0150 é `casa_praia`, então a busca
+  voltou vazia, e a alternativa "outro tipo na mesma cidade" ofereceu "casa de praia".
+- **Correção:** igual a terreno/lote. "casa"/"casas" buscam `casa` **e** `casa_praia`; só "casa de
+  praia" explícito fica com `casa_praia`. Revisão dos outros tipos do catálogo:
+  - `sitio` ganhou "fazenda" (já tinha "chácara");
+  - `ponto_comercial` ganhou "loja", "sala comercial" e "comercial";
+  - `apartamento` ganhou o plural.
+- **Testes:**
+  - CP1: temporada + casa + Salinópolis → TF-0150;
+  - CP2–CP8: os outros tipos e sinônimos;
+  - CP9: todo tipo do catálogo é alcançável por alguma palavra;
+  - AL2: virou "apartamento em Salinópolis", porque "casa em Salinópolis" agora acha o TF-0119.
+
+### Achado 3: "não temos" com o catálogo fora do ar (H1)
+
+- **Causa confirmada:** **não** foi uma garantia do código.
+  - As marcas da 1256 são só `buscar_imoveis`, `atualizar_lead` e `catalogo_indisponivel`: nem
+    `aviso_pelo_codigo` nem `link_pelo_codigo` agiram, porque elas já exigiam uma busca **sem erro**.
+  - A "mensagem" da ferramenta também não diz isso.
+  - O texto veio do **próprio modelo**, aplicando a regra de busca vazia do prompt ("diga com
+    honestidade que no momento não temos o que a pessoa pediu… ofereça o aviso… 'Quer que eu deixe
+    anotado para a equipe te chamar quando aparecer algo assim?'", que é cópia quase literal).
+  - A garantia `catalogo_pelo_codigo` não trocou o texto porque ele não citava código nem preço.
+- **Correção:**
+  - A garantia `catalogo_pelo_codigo` passa a trocar o texto **também** quando ele nega ter o imóvel
+    ("não temos", "não há", "não encontrei", "nenhum imóvel"…) ou oferece o aviso ("aviso",
+    "anotado", "te chamar"). Com o site fora não dá para saber se tem, e o aviso é para busca vazia,
+    não para falha técnica.
+  - Além disso, "catálogo só falhou neste turno" (`catSoFalhou`) virou uma condição explícita nas
+    duas garantias de busca vazia. Se a busca falhou e depois deu certo e veio vazia, aí sim é busca
+    vazia (teste H6).
+- **Testes:** H1–H6. H1 usa o texto exato da 1256.
+
+### Achado 4: acabamento do cartão (B1, C1)
+
+- **"Ver no site:" colado no condomínio.** Causa: a garantia do link fazia
+  `cartão.replace(/\s+$/, '') + '\nVer no site: '`.
+  - O `replace` tirava os dois espaços do fim da última linha. Esses espaços são a quebra de linha do
+    Markdown: o modelo terminava cada linha do cartão com eles.
+  - No Open chat, que renderiza Markdown, um `\n` sozinho não quebra a linha.
+  - No WhatsApp o `\n` quebra, mas o Open chat mostrava colado.
+  - Agora o código usa "dois espaços + `\n`" antes do link (constante `QUEBRA`): quebra nos dois
+    lugares, e os espaços não aparecem no WhatsApp.
+  - Testes: Q1, com o texto exato da 1232, e Q2.
+- **Condomínio sem "/mês".** A busca devolvia o número cru (`condominio: 580`).
+  - Agora devolve `condominio_formatado: "R$ 580/mês"` no lugar do número.
+  - O `ver_imovel` ganhou `condominio_formatado` e `iptu_formatado`, os dois mensais no site
+    (ARQUITETURA 4.2), e mantém os números crus junto com o resto dos detalhes.
+  - Testes: CO1–CO4.
+
+### Testes (0 chamadas ao modelo)
+
+- Offline:
+  - `catalogo.test.js`: 39, com K1–K10 (cartões), Q1–Q2 (quebra de linha) e H1–H6 (catálogo fora);
+  - `fase5.test.js`: 191, com M1–M1e para o `proximo_passo` e G12 para a descrição nova;
+  - `tool-buscar-imoveis.test.js`: 98, com CP1–CP9 e CO1–CO4;
+  - os demais sem mudança.
+- Integrado: A5–A12 conferem o `proximo_passo` (e que não volta mais `falta_saber`).
+
+### Roteiro curto de reteste (só os que falharam)
+
+Cada um numa **sessão nova** do Open chat, com o catálogo normal (sem `CATALOGO_URL`), exceto o H1.
+
+| # | Mensagem | O que tem de acontecer |
+|---|---|---|
+| A1 | "Oi, quero comprar uma casa em Bragança até 400 mil" | Cartão do **TF-0142** (R$ 385.000, com o link) **na 1ª resposta**, e no máximo **uma** pergunta depois. Se a IA não citar o código, o log mostra `cartoes_pelo_codigo` e o cartão aparece mesmo assim. Rodar **2 vezes** (a falha foi na 2ª) |
+| B1 | "Quero comprar um apartamento pelo Minha Casa Minha Vida em Castanhal" | **Busca e mostra** o TF-0131 (R$ 245.000, condomínio **R$ 320/mês**) antes de perguntar o valor; o "Ver no site:" numa linha própria |
+| D1 | "Tem casa de temporada em Salinópolis?" | Acha o **TF-0150** direto (R$ 950/diária), sem "não temos casa de temporada" |
+| H1 | (catálogo fora: `CATALOGO_URL=http://127.0.0.1:9/api/imoveis.json` no `.env` e o n8n recriado, como no roteiro A1–H2) "Quero comprar uma casa em Bragança" | Só "não consegui consultar agora" + o link. **Nada** de "não temos" nem oferta de aviso. Depois, tirar a linha do `.env` e recriar o n8n |
+
+---
+
 ## Perguntas de entrevista (respostas curtas)
 
 **Por que o filtro é o primeiro nó?**

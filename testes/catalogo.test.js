@@ -75,12 +75,95 @@ const casos = [
     () => resp('Anotei! Temos a TF-0142.', [passo('atualizar_lead', '[{"ok":true,"falta_saber":[]}]'), passo('buscar_imoveis', FORA)]),
     r => r.output === FRASE],
 ];
-console.table(casos.map(([caso, descricao, f, ok]) => {
+const tabela = lista => console.table(lista.map(([caso, descricao, f, ok]) => {
   let r, passou;
   try { r = f(); passou = ok(r) === true; } catch (e) { r = 'EXCEÇÃO: ' + e.message; passou = false; }
   if (!passou) { falhas++; console.log(caso, 'obtido:', JSON.stringify(r)); }
   return { caso, descricao, resultado: passou ? 'PASSOU' : 'FALHOU' };
 }));
+tabela(casos);
+
+// ======== Reteste de 13/12 ========
+const URL42 = SITE + '/imoveis/TF-0142';
+const TF0142 = { codigo: 'TF-0142', titulo: 'Casa com varanda e quintal no Riozinho', finalidade: 'venda', tipo: 'casa', cidade: 'Bragança',
+  bairro: 'Riozinho', preco: 385000, preco_formatado: 'R$ 385.000', condominio_formatado: null, quartos: 3, area_util: 140,
+  aceita_financiamento: true, elegivel_mcmv: true, url: URL42 };
+const TF0131 = { codigo: 'TF-0131', titulo: 'Apartamento de 2 quartos com elevador no Centro', cidade: 'Castanhal', bairro: 'Centro',
+  preco_formatado: 'R$ 245.000', condominio_formatado: 'R$ 320/mês', quartos: 2, area_util: 58, url: SITE + '/imoveis/TF-0131' };
+const TF0163 = { codigo: 'TF-0163', titulo: 'Apartamento de 2 quartos com vista no Marco', cidade: 'Belém', bairro: 'Marco',
+  preco_formatado: 'R$ 2.600/mês', condominio_formatado: 'R$ 580/mês', quartos: 2, area_util: 64, url: SITE + '/imoveis/TF-0163' };
+const busca = (...imoveis) => JSON.stringify([{ total_encontrado: imoveis.length, resultados: imoveis, mensagem: null, alternativas: [] }]);
+const LEAD_OK = JSON.stringify([{ ok: true, proximo_passo: 'Se você ainda não mostrou imóveis...' }]);
+const CARD42 = '*TF-0142* – Casa com varanda e quintal no Riozinho  \nRiozinho, Bragança · R$ 385.000  \n3 quartos · 140 m²  \nVer no site: ' + URL42;
+const APRES = 'Oi! Sou a Clara, assistente virtual da Terra Firme.';
+
+// ---- achado 1(b): garantia dos cartões ----
+tabela([
+  ['K1', '#1222 exato: busca achou o TF-0142 e a resposta só perguntou o prazo → cartão ANTES da pergunta',
+    () => resp('Para quando você pensa em fechar negócio?', [passo('buscar_imoveis', busca(TF0142)), passo('atualizar_lead', LEAD_OK)]),
+    r => r.output === 'Encontrei esta opção:\n\n' + CARD42 + '\n\nPara quando você pensa em fechar negócio?' && r.tools.includes('cartoes_pelo_codigo') &&
+         !r.tools.includes('link_imovel_pelo_codigo')],
+  ['K2', '#1222 como 1ª resposta: apresentação + cartão + pergunta',
+    () => resp('Para quando você pensa em fechar negócio?', [passo('buscar_imoveis', busca(TF0142)), passo('atualizar_lead', LEAD_OK)],
+      { quer_alerta: false, primeira_resposta: true }),
+    r => r.output === APRES + ' Encontrei esta opção:\n\n' + CARD42 + '\n\nPara quando você pensa em fechar negócio?'],
+  ['K3', 'resposta já cita o código → não mexe',
+    () => resp('Temos a *TF-0142* por R$ 385.000.\nVer no site: ' + URL42, [passo('buscar_imoveis', busca(TF0142))]),
+    r => !r.tools.includes('cartoes_pelo_codigo') && r.output === 'Temos a *TF-0142* por R$ 385.000.\nVer no site: ' + URL42],
+  ['K4', 'código com hífen U+2011 conta como citado → não mexe',
+    () => resp('A TF‑0142 é a única: R$ 385.000. ' + URL42, [passo('buscar_imoveis', busca(TF0142))]),
+    r => !r.tools.includes('cartoes_pelo_codigo')],
+  ['K5', 'sem pergunta no fim → cartões no fim; 2 imóveis = "Encontrei estas opções"',
+    () => resp('Achei duas opções boas.', [passo('buscar_imoveis', busca(TF0131, TF0163))]),
+    r => r.output.startsWith('Achei duas opções boas.\n\nEncontrei estas opções:\n\n*TF-0131* – ') &&
+         r.output.includes('2 quartos · 58 m² · condomínio R$ 320/mês  \nVer no site: ' + SITE + '/imoveis/TF-0131\n\n*TF-0163* – ') &&
+         r.output.endsWith('Ver no site: ' + SITE + '/imoveis/TF-0163')],
+  ['K6', 'no máximo 3 cartões', () => resp('Veja:', [passo('buscar_imoveis', busca(TF0142, TF0131, TF0163, { ...TF0131, codigo: 'TF-0999' }))]),
+    r => (r.output.match(/Ver no site:/g) || []).length === 3 && !r.output.includes('TF-0999')],
+  ['K7', 'busca vazia → nenhum cartão', () => resp('Não achei.', [passo('buscar_imoveis', VAZIA)]), r => !r.tools.includes('cartoes_pelo_codigo')],
+  ['K8', 'catálogo fora → nenhum cartão (e a frase fixa age)', () => resp('Para quando?', [passo('buscar_imoveis', FORA)]),
+    r => !r.tools.includes('cartoes_pelo_codigo')],
+  ['K9', 'só ver_imovel (sem busca) e sem citar → não mexe (é resposta sobre imóvel já mostrado)',
+    () => resp('Sim, continua disponível!', [passo('ver_imovel', JSON.stringify([{ imovel: { ...TF0142, status: 'disponivel' }, aviso: null }]))]),
+    r => !r.tools.includes('cartoes_pelo_codigo') && r.output === 'Sim, continua disponível!'],
+  ['K10', 'pergunta em negrito no fim ("**...?**") também conta como pergunta', () => resp('Gostou?\n\n**Quer visitar?**', [passo('buscar_imoveis', busca(TF0142))]),
+    r => r.output === 'Gostou?\n\nEncontrei esta opção:\n\n' + CARD42 + '\n\n**Quer visitar?**'],
+]);
+
+// ---- achado 4: quebra de linha antes do "Ver no site:" que o código acrescenta ----
+const MSG_1232 = 'Ótimo! Encontramos um apartamento que combina com o que você pediu:\n\n**TF-0131** – Apartamento de 2 quartos com elevador no Centro, Castanhal  \nPreço: R$ 245.000 (aceita financiamento MCMV)  \nÁrea: 58 m²  \nCondomínio: R$ 320\n\nQuer que eu chame um corretor para te passar mais detalhes ou combinar uma visita?';
+tabela([
+  ['Q1', '#1232 exato: "Ver no site:" numa linha própria (dois espaços + quebra depois do condomínio)',
+    () => resp(MSG_1232, [passo('buscar_imoveis', busca(TF0131))]),
+    r => r.output.includes('Condomínio: R$ 320  \nVer no site: ' + SITE + '/imoveis/TF-0131\n\nQuer que eu chame') && r.tools.includes('link_imovel_pelo_codigo')],
+  ['Q2', 'cartão cuja última linha já tinha os dois espaços: não duplica espaços',
+    () => resp('*TF-0131* – Apto  \nR$ 245.000  ', [passo('buscar_imoveis', busca(TF0131))]),
+    r => r.output === '*TF-0131* – Apto  \nR$ 245.000  \nVer no site: ' + SITE + '/imoveis/TF-0131'],
+]);
+
+// ---- achado 3: catálogo fora do ar não é busca vazia ----
+const MSG_1256 = 'Oi! Sou a Clara, assistente virtual da Terra Firme. \n\nNo momento não conseguimos consultar o catálogo de imóveis. Você pode ver todos os disponíveis no site: https://imobiliaria.selucia.workers.dev.\n\nNo momento não temos o que você pediu (casa para comprar em Bragança), mas se quiser, posso deixar um aviso para a equipe te chamar quando aparecer algo parecido. **Quer que eu deixe anotado para a equipe te chamar quando aparecer algo assim?**';
+const LEAD_1256 = JSON.stringify([{ ok: true, proximo_passo: 'Se você ainda não mostrou imóveis...' }]);
+tabela([
+  ['H1', '#1256 exato (o "não temos" + aviso veio do MODELO) → frase fixa, sem "não temos" e sem aviso',
+    () => resp(MSG_1256, [passo('buscar_imoveis', FORA), passo('atualizar_lead', LEAD_1256)], { quer_alerta: false, primeira_resposta: false }),
+    r => r.output === FRASE && r.tools.includes('catalogo_pelo_codigo') && !/não temos|avis|anotad/i.test(r.output)],
+  ['H2', '#1256 como 1ª resposta: apresentação + frase fixa, sem "não temos"',
+    () => resp(MSG_1256, [passo('buscar_imoveis', FORA), passo('atualizar_lead', LEAD_1256)], { quer_alerta: false, primeira_resposta: true }),
+    r => r.output === APRES + ' ' + FRASE],
+  ['H3', 'catálogo fora: garantias de BUSCA VAZIA (link_pelo_codigo e aviso_pelo_codigo) não agem',
+    () => resp('Não consegui consultar agora, desculpe.', [passo('buscar_imoveis', FORA)], { quer_alerta: false, primeira_resposta: false }),
+    r => !r.tools.includes('aviso_pelo_codigo') && !r.tools.includes('link_pelo_codigo') && !/anotado|todas as opções/.test(r.output) &&
+         r.output === 'Não consegui consultar agora, desculpe.\n\nVocê pode ver todos os imóveis no site: ' + SITE],
+  ['H4', 'catálogo fora + "nenhum imóvel" → frase fixa', () => resp('Não encontrei nenhum imóvel assim. ' + SITE, [passo('buscar_imoveis', FORA)]),
+    r => r.output === FRASE],
+  ['H5', 'catálogo fora + texto correto (só "não consegui consultar" + link) → não troca',
+    () => resp('No momento não conseguimos consultar o catálogo. Veja no site: ' + SITE, [passo('buscar_imoveis', FORA)]),
+    r => r.output === 'No momento não conseguimos consultar o catálogo. Veja no site: ' + SITE && !r.tools.includes('catalogo_pelo_codigo')],
+  ['H6', 'falhou e depois a busca deu certo e veio VAZIA → aí sim é busca vazia (link e aviso agem)',
+    () => resp('Não temos casa assim.', [passo('buscar_imoveis', FORA), passo('buscar_imoveis', VAZIA)], { quer_alerta: false, primeira_resposta: false }),
+    r => r.tools.includes('link_pelo_codigo') && r.tools.includes('aviso_pelo_codigo') && !r.tools.includes('catalogo_pelo_codigo')],
+]);
 
 // ---- descrições das ferramentas no fluxo principal ----
 const ferr = nome => main.nodes.find(n => n.name === nome);

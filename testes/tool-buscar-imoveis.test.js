@@ -115,6 +115,39 @@ tabela([
   ['TR7', 'tipo inválido cita terreno na lista', () => buscar({ tipo: 'cobertura' }), r => /terreno, lote/.test(r.erro)],
 ]);
 
+// ---- "casa" inclui casa de praia (reteste de 13/12, D1) e outros sinônimos ----
+tabela([
+  ['CP1', 'temporada + casa + Salinópolis → TF-0150 (casa_praia)', () => buscar({ finalidade: 'temporada', tipo: 'casa', cidade: 'Salinópolis' }),
+    r => JSON.stringify(cods(r)) === '["TF-0150"]' && JSON.stringify(r.filtros_aplicados.tipo) === '["casa","casa_praia"]'],
+  ['CP2', 'compra + casa + Salinópolis → TF-0119 (casa de praia à venda)', () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Salinópolis' }),
+    r => JSON.stringify(cods(r)) === '["TF-0119"]'],
+  ['CP3', '"casa de praia" explícito: só casa_praia (a casa do Riozinho fica de fora)', () => buscar({ finalidade: 'compra', tipo: 'casa de praia' }),
+    r => JSON.stringify(cods(r)) === '["TF-0119"]'],
+  ['CP4', 'compra + casa + Bragança: a casa (casa de praia não existe lá) e T1 continua igual', () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Bragança' }),
+    r => JSON.stringify(cods(r)) === '["TF-0142"]'],
+  ['CP5', '"casas" (plural) = casa', () => buscar({ finalidade: 'temporada', tipo: 'casas' }), r => JSON.stringify(cods(r)) === '["TF-0150"]'],
+  ['CP6', 'casa em cidade sem casa: alternativa NÃO sugere "casa de praia" como outro tipo da mesma cidade',
+    () => buscar({ finalidade: 'temporada', tipo: 'casa', cidade: 'Belém' }),
+    r => r.total_encontrado === 0 && !r.alternativas.some(a => a.tipo === 'casa de praia' && a.motivo === 'outro tipo na mesma cidade')],
+  ['CP7', '"loja", "sala comercial" e "comercial" = ponto_comercial (TF-0109)', () => ['loja', 'sala comercial', 'comercial'].map(t => cods(buscar({ tipo: t }))),
+    r => r.every(x => JSON.stringify(x) === '["TF-0109"]')],
+  ['CP8', '"chácara" e "fazenda" = sitio (TF-0084)', () => ['chácara', 'fazenda'].map(t => cods(buscar({ tipo: t }))),
+    r => r.every(x => JSON.stringify(x) === '["TF-0084"]')],
+  ['CP9', 'todo tipo do catálogo é alcançável por alguma palavra', () => [...new Set(real.imoveis.map(i => i.tipo))],
+    tiposDoSite => tiposDoSite.every(t => ['casa', 'apartamento', 'terreno', 'ponto comercial', 'sitio'].some(w => (buscar({ tipo: w }).filtros_aplicados.tipo || []).includes(t)))],
+]);
+
+// ---- condomínio e IPTU formatados com "/mês" (reteste de 13/12, B1 e C1) ----
+tabela([
+  ['CO1', 'busca: condominio_formatado "R$ 580/mês" (TF-0163) e sem o número cru', () => buscar({ finalidade: 'aluguel', cidade: 'Belém' }).resultados[0],
+    i => i.condominio_formatado === 'R$ 580/mês' && !('condominio' in i)],
+  ['CO2', 'busca: sem condomínio = null', () => buscar({ finalidade: 'compra', cidade: 'Bragança', tipo: 'casa' }).resultados[0], i => i.condominio_formatado === null],
+  ['CO3', 'ver_imovel: condomínio e IPTU com "/mês"', () => verCod('TF-0131').imovel,
+    i => i.condominio_formatado === 'R$ 320/mês' && i.iptu_formatado === 'R$ 60/mês' && i.condominio === 320],
+  ['CO4', 'ver_imovel: milhar com ponto', () => verEm(http({ versao: 1, imoveis: [{ codigo: 'X-C1', status: 'disponivel', condominio: 1250 }] }), 'X-C1').imovel,
+    i => i.condominio_formatado === 'R$ 1.250/mês' && i.iptu_formatado === null],
+]);
+
 // ---- status: a busca só oferece "disponivel"; ver_imovel explica o resto ----
 const tf0163 = real.imoveis.find(i => i.codigo === 'TF-0163');
 const comAlugado = http({ ...real, imoveis: [...real.imoveis, { ...tf0163, codigo: 'X-A1', status: 'alugado', url: SITE + '/imoveis/X-A1' }] });
@@ -190,10 +223,9 @@ tabela([
   ['AL1', 'apto p/ alugar em Salinópolis: só Belém, que existe', () => buscar({ finalidade: 'aluguel', tipo: 'apartamento', cidade: 'Salinópolis' }),
     r => alt(r) === '[{"cidade":"Belém","tipo":"apartamento","finalidade":"aluguel","quantidade":1,"motivo":"outra cidade"}]' &&
          /SÓ as que estão em "alternativas"/.test(r.mensagem) && r.mensagem.endsWith(OFERTA)],
-  ['AL2', 'compra de casa em Salinópolis: casas em Bragança e Castanhal + casa de praia em Salinópolis',
-    () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Salinópolis' }),
-    r => alt(r) === '[{"cidade":"Bragança","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outra cidade"},' +
-                    '{"cidade":"Castanhal","tipo":"casa","finalidade":"compra","quantidade":1,"motivo":"outra cidade"},' +
+  ['AL2', 'compra de apartamento em Salinópolis: só o apto de Castanhal (outra cidade) e a casa de praia (outro tipo)',
+    () => buscar({ finalidade: 'compra', tipo: 'apartamento', cidade: 'Salinópolis' }),
+    r => alt(r) === '[{"cidade":"Castanhal","tipo":"apartamento","finalidade":"compra","quantidade":1,"motivo":"outra cidade"},' +
                     '{"cidade":"Salinópolis","tipo":"casa de praia","finalidade":"compra","quantidade":1,"motivo":"outro tipo na mesma cidade"}]'],
   ['AL3', 'casa em Bragança até 200 mil: orçamento vale nas alternativas (só o lote cabe)',
     () => buscar({ finalidade: 'compra', tipo: 'casa', cidade: 'Bragança', preco_max: 200000 }),

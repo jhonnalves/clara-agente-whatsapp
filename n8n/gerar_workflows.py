@@ -212,6 +212,13 @@ function precoFormatado(i) {
   const v = 'R$ ' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return i.finalidade === 'aluguel' ? v + '/mês' : i.finalidade === 'temporada' ? v + '/diária' : v;
 }
+// Condomínio e IPTU são MENSAIS no site (ARQUITETURA.md 4.2): saem com "/mês" (reteste de 13/12:
+// a IA escreveu "Condomínio: R$ 580", sem dizer que é por mês). Sem valor = null.
+function mensalFormatado(n) {
+  const v = Number(n);
+  if (n === null || n === undefined || n === '' || !Number.isFinite(v) || v <= 0) return null;
+  return 'R$ ' + String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '/mês';
+}
 // ---- fim do preço formatado ----
 """
 
@@ -231,16 +238,23 @@ const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '
 // O lead fala "compra"; o site usa "venda". Traduzimos aqui, num lugar só.
 const FINALIDADE = { compra: 'venda', comprar: 'venda', venda: 'venda',
   aluguel: 'aluguel', alugar: 'aluguel', locacao: 'aluguel', temporada: 'temporada' };
-// Cada tipo do lead vira a LISTA de tipos do site em que buscar. "terreno" e "lote" buscam
-// os dois (terreno avulso e lote de loteamento): para o cliente é a mesma coisa. Só quem diz
-// "loteamento" explicitamente fica com lote_loteamento.
+// Cada tipo do lead vira a LISTA de tipos do site em que buscar: a palavra do cliente é mais
+// larga que o tipo do site.
+//  - "terreno" e "lote" buscam terreno e lote_loteamento (só "loteamento" explícito fica com
+//    lote_loteamento);
+//  - "casa" busca casa E casa_praia (reteste de 13/12, D1: "casa de temporada em Salinópolis"
+//    voltou vazia, porque o TF-0150 é casa_praia). Só "casa de praia" explícito fica com casa_praia;
+//  - sinônimos: "chácara"/"fazenda" = sitio; "loja"/"sala comercial"/"comercial" = ponto_comercial.
 const TERRENO = ['terreno', 'lote_loteamento'];
-const TIPO = { casa: ['casa'], apartamento: ['apartamento'], apto: ['apartamento'],
+const CASA = ['casa', 'casa_praia'];
+const COMERCIAL = ['ponto_comercial'];
+const TIPO = { casa: CASA, casas: CASA, apartamento: ['apartamento'], apartamentos: ['apartamento'], apto: ['apartamento'],
   'casa de praia': ['casa_praia'], casa_praia: ['casa_praia'],
   terreno: TERRENO, terrenos: TERRENO, lote: TERRENO, lotes: TERRENO,
   loteamento: ['lote_loteamento'], lote_loteamento: ['lote_loteamento'],
-  'ponto comercial': ['ponto_comercial'], ponto_comercial: ['ponto_comercial'],
-  sitio: ['sitio'], chacara: ['sitio'] };
+  'ponto comercial': COMERCIAL, ponto_comercial: COMERCIAL, comercial: COMERCIAL, loja: COMERCIAL,
+  'sala comercial': COMERCIAL,
+  sitio: ['sitio'], chacara: ['sitio'], fazenda: ['sitio'] };
 
 const finalidade = p.finalidade ? FINALIDADE[norm(p.finalidade)] : null;
 if (p.finalidade && !finalidade) {
@@ -312,7 +326,8 @@ const semResultado = 'Nenhum imóvel disponível com esse perfil no momento.' +
 // Resposta enxuta: só o que o agente precisa (economiza tokens e reduz invenção).
 const resumo = i => ({
   codigo: i.codigo, titulo: i.titulo, finalidade: i.finalidade, tipo: i.tipo,
-  cidade: i.cidade, bairro: i.bairro, preco: i.preco, preco_formatado: precoFormatado(i), condominio: i.condominio,
+  cidade: i.cidade, bairro: i.bairro, preco: i.preco, preco_formatado: precoFormatado(i),
+  condominio_formatado: mensalFormatado(i.condominio),
   quartos: i.quartos, area_util: i.area_util, aceita_financiamento: i.aceita_financiamento,
   elegivel_mcmv: i.elegivel_mcmv, url: i.url,
 });
@@ -413,7 +428,8 @@ const AVISO_STATUS = {
 const { lat, lng, loteamento_slug, ...detalhes } = i;
 return { json: {
   fonte: catalogo.fonte ?? 'site',
-  imovel: { ...detalhes, preco_formatado: precoFormatado(i), vagas_resumo: vagasResumo(i) },
+  imovel: { ...detalhes, preco_formatado: precoFormatado(i), condominio_formatado: mensalFormatado(i.condominio),
+    iptu_formatado: mensalFormatado(i.iptu), vagas_resumo: vagasResumo(i) },
   aviso: i.status !== 'disponivel'
     ? (AVISO_STATUS[i.status] ?? `Este imóvel está ${i.status}.`) +
       ' Não ofereça como disponível: diga isso ao cliente e ofereça buscar parecidos.'
@@ -657,6 +673,60 @@ for (const p of passos) {
     if (q === true || semAcento(q) === 'true') alertaNoTurno = true;
   }
 }
+// CATÁLOGO FORA DO AR NESTE TURNO? (usado pelas garantias abaixo). "Só falhou" = alguma consulta
+// ao catálogo voltou catalogo_indisponivel e NENHUMA deu certo. Nesse caso NÃO é busca vazia: as
+// garantias de busca vazia (link do site e oferta do aviso) não agem (reteste de 13/12, H1).
+let catFalhou = false, catOk = false;
+for (const p of passos) {
+  if (p.action?.tool !== 'buscar_imoveis' && p.action?.tool !== 'ver_imovel') continue;
+  const r = lerObs(p.observation);
+  if (r && r.catalogo_indisponivel === true) catFalhou = true;
+  else if (r && !r.erro) catOk = true;
+}
+const catSoFalhou = catFalhou && !catOk;
+
+// Códigos comparados com hífen normalizado: o modelo escreveu "FAKE‑0001" com U+2011.
+const hifen = s => String(s ?? '').replace(/[‐-―−﹣－]/g, '-').toUpperCase();
+// Quebra de linha que vale nos dois lugares: no WhatsApp "\n" já quebra; no Open chat (Markdown)
+// uma linha só quebra se a anterior terminar com dois espaços (reteste de 13/12, B1 e C1: o
+// "Ver no site:" colou na linha do condomínio). Os dois espaços não aparecem no WhatsApp.
+const QUEBRA = '  \n';
+
+// GARANTIA DOS CARTÕES (reteste de 13/12, A1 2ª tentativa: a busca achou o TF-0142 e a resposta
+// só perguntou o prazo). Se o buscar_imoveis DESTE turno devolveu imóveis e a resposta não cita
+// nenhum dos códigos, os cartões entram pelo código (até 3, da última busca que achou algo), com
+// o link. Se o texto termina numa pergunta, os cartões entram ANTES dela (mostrar vem antes de
+// perguntar); senão, no fim.
+let achados = [];
+for (const p of passos) {
+  if (p.action?.tool !== 'buscar_imoveis') continue;
+  const r = lerObs(p.observation);
+  if (r && !r.erro && Array.isArray(r.resultados) && r.resultados.length) achados = r.resultados.filter(i => i && i.codigo);
+}
+const cartao = i => {
+  const local = [i.bairro, i.cidade].filter(Boolean).join(', ');
+  const q = Number(i.quartos) > 0 ? `${i.quartos} ${Number(i.quartos) === 1 ? 'quarto' : 'quartos'}` : '';
+  return [
+    `*${i.codigo}* – ${i.titulo || 'Imóvel'}`,
+    [local, i.preco_formatado].filter(Boolean).join(' · '),
+    [q, Number(i.area_util) > 0 ? `${i.area_util} m²` : '', i.condominio_formatado ? `condomínio ${i.condominio_formatado}` : '']
+      .filter(Boolean).join(' · '),
+    i.url ? 'Ver no site: ' + i.url : '',
+  ].filter(Boolean).join(QUEBRA);
+};
+if (achados.length && !achados.some(i => hifen(texto).includes(hifen(i.codigo)))) {
+  const mostra = achados.slice(0, 3);
+  const bloco = (mostra.length === 1 ? 'Encontrei esta opção:' : 'Encontrei estas opções:') + '\n\n' + mostra.map(cartao).join('\n\n');
+  const paras = texto ? texto.split(/\n[ \t]*\n/) : [];
+  if (paras.length && /\?[\s*_)"”]*$/.test(paras[paras.length - 1])) {
+    paras.splice(paras.length - 1, 0, bloco);
+    texto = paras.join('\n\n');
+  } else {
+    texto = texto ? texto + '\n\n' + bloco : bloco;
+  }
+  marcas.push('cartoes_pelo_codigo');
+}
+
 // GARANTIA DO LINK DO IMÓVEL (reteste do v9, msg 1: cartão da FAKE-0001 sem o link).
 // Imóveis que vieram de buscar_imoveis ou ver_imovel NESTE turno, com a url de cada um.
 // "Cartão" = parágrafo (bloco entre linhas vazias) que cita o código E traz um preço ("R$").
@@ -666,8 +736,6 @@ for (const p of passos) {
 //  - código citado SEM preço (ex.: "Sim, a FAKE-0001 continua disponível!", "Quer visitar a
 //    FAKE-0001?") é menção a um imóvel já mostrado, não cartão: não mexe (o prompt pede para não
 //    mandar o cartão de novo).
-// Códigos comparados com hífen normalizado: o modelo escreveu "FAKE‑0001" com U+2011.
-const hifen = s => String(s ?? '').replace(/[‐-―−﹣－]/g, '-').toUpperCase();
 const urlDe = {};
 for (const p of passos) {
   const r = lerObs(p.observation);
@@ -688,11 +756,11 @@ if (texto && semUrl.length) {
     const k = cartoes[0];
     const outros = Object.keys(urlDe).filter(o => o !== c && temCodigo(paras[k], o));
     if (outros.length) { fim.push(`Ver no site (${c}): ${urlDe[c]}`); mexeu = true; continue; }
-    paras[k] = paras[k].replace(/\s+$/, '') + '\nVer no site: ' + urlDe[c];
+    paras[k] = paras[k].replace(/\s+$/, '') + QUEBRA + 'Ver no site: ' + urlDe[c];
     mexeu = true;
   }
   if (mexeu) {
-    texto = paras.join('\n\n') + (fim.length ? '\n\n' + fim.join('\n') : '');
+    texto = paras.join('\n\n') + (fim.length ? '\n\n' + fim.join(QUEBRA) : '');
     marcas.push('link_imovel_pelo_codigo');
   }
 }
@@ -701,31 +769,28 @@ if (texto && semUrl.length) {
 // Mesmo critério de "busca vazia" da garantia do aviso. Vem ANTES do aviso, para a oferta
 // do aviso continuar sendo a última frase (é ela que pede resposta).
 const siteUrl = String($env.SITE_URL || '').trim().replace(/\/$/, '');
-if (buscaVazia && !buscaAchou && texto && siteUrl && !texto.includes(siteUrl)) {
+if (buscaVazia && !buscaAchou && !catSoFalhou && texto && siteUrl && !texto.includes(siteUrl)) {
   texto += '\n\nVocê pode ver todas as opções no site: ' + siteUrl;
   marcas.push('link_pelo_codigo');
 }
-// GARANTIA DO CATÁLOGO FORA DO AR (fase 6, etapa 3). Se buscar_imoveis/ver_imovel voltou
-// catalogo_indisponivel e NENHUMA consulta ao catálogo deu certo neste turno:
+// GARANTIA DO CATÁLOGO FORA DO AR (fase 6, etapa 3). Se o catálogo só falhou neste turno (catSoFalhou):
 //  - texto que cita código de imóvel (XX-0000) ou preço ("R$"), ou texto vazio -> troca INTEIRO pela
 //    frase fixa: com o site fora, qualquer imóvel, preço ou "ainda disponível" seria memória ou invenção;
+//  - texto que diz que NÃO TEM o imóvel ("não temos", "nenhum imóvel"...) ou oferece o AVISO -> troca
+//    também (reteste de 13/12, H1: depois do "não conseguimos consultar", o PRÓPRIO MODELO escreveu
+//    "No momento não temos o que você pediu (...), posso deixar um aviso". Isso é falso: com o site fora
+//    não dá para saber se tem; e o aviso é para busca vazia, não para falha técnica);
 //  - senão, só garante o link do site no fim.
 // Limite conhecido: "Sim, ainda está disponível!" sem código nem preço passa; contra isso existe a
 // mensagem da própria ferramenta ("não afirme nada sobre o imóvel").
-let catFalhou = false, catOk = false;
-for (const p of passos) {
-  if (p.action?.tool !== 'buscar_imoveis' && p.action?.tool !== 'ver_imovel') continue;
-  const r = lerObs(p.observation);
-  if (r && r.catalogo_indisponivel === true) catFalhou = true;
-  else if (r && !r.erro) catOk = true;
-}
-if (catFalhou && !catOk) {
+if (catSoFalhou) {
   marcas.push('catalogo_indisponivel');
   const CITA_IMOVEL = /\b[A-Z]{2,10}[‐-―−﹣－-]\d{3,6}\b|R\$/;
+  const NEGA_OU_AVISO = /\bnao (temos|tem|ha|encontr|ach|dispo)|nenhum imove|sem imove|avis|anot|te cham/;
   const FRASE_CATALOGO = 'Não consegui consultar nosso catálogo agora.' +
     (siteUrl ? ` Você pode ver todos os imóveis no site: ${siteUrl}` : '') +
     (siteUrl ? '\n\nSe quiser' : ' Se quiser') + ', me conta o que procura que eu tento de novo daqui a pouco.';
-  if (!texto || CITA_IMOVEL.test(texto)) {
+  if (!texto || CITA_IMOVEL.test(texto) || NEGA_OU_AVISO.test(semAcento(texto))) {
     texto = FRASE_CATALOGO;
     marcas.push('catalogo_pelo_codigo');
   } else if (siteUrl && !texto.includes(siteUrl)) {
@@ -749,7 +814,7 @@ try {
 // seu perfil para a equipe te chamar"). Qualquer um destes trechos conta como oferta.
 const JA_OFERECEU = ['avis', 'anot', 'te chamar', 'te chama', 'quando surgir', 'quando aparecer'];
 const textoPlano = semAcento(texto);
-if (buscaVazia && !buscaAchou && texto && alertaLead === 'nao' && !alertaNoTurno && !JA_OFERECEU.some(t => textoPlano.includes(t))) {
+if (buscaVazia && !buscaAchou && !catSoFalhou && texto && alertaLead === 'nao' && !alertaNoTurno && !JA_OFERECEU.some(t => textoPlano.includes(t))) {
   texto += '\n\n' + FRASE_AVISO;
   marcas.push('aviso_pelo_codigo');
 }
@@ -1142,7 +1207,7 @@ RETURNING l.telefone, l.status, lead_faltam(l) AS faltam, (l.qualificado_em = no
 SALVAR_PARAMS = ("={{ [ $json.telefone, $json.finalidade, $json.tipo_imovel, $json.regiao, $json.valor_min, "
                  "$json.valor_max, $json.financiamento, $json.prazo, $json.imovel_interesse, String($json.quer_alerta) ] }}")
 
-JS_MONTAR_RETORNO_LEAD = r"""// O que volta para a IA: ok + o que ainda falta saber (ajuda a escolher a próxima pergunta).
+JS_MONTAR_RETORNO_LEAD = r"""// O que volta para a IA: ok + proximo_passo (orientação em texto, sem lista de pendências).
 // E quais avisos gerar: "lead qualificado" (só na chamada que qualificou) e "quer alerta".
 const r = $json;
 const v = $('Validar').first().json;
@@ -1150,14 +1215,30 @@ if (r.error || !r.telefone) {
   const msg = typeof r.error === 'string' ? r.error : (r.error?.message ?? 'erro ao salvar');
   return { json: { avisos: [], retorno: { erro: 'não consegui salvar: ' + String(msg).slice(0, 200) } } };
 }
-const FALTA = { finalidade: 'se é compra, aluguel ou temporada', regiao: 'cidade ou bairro', valor: 'faixa de valor',
-  pagamento: 'forma de pagamento', prazo: 'para quando precisa' };
+// Reteste de 13/12 (A1 e B1): a lista "falta_saber" puxava a IA para perguntar valor, prazo e
+// pagamento ANTES de mostrar imóveis (e às vezes tudo de uma vez). Agora volta UMA orientação em
+// texto (proximo_passo), sem lista: buscar e mostrar primeiro; depois, no máximo UMA pergunta,
+// sobre o item mais útil que falta (ordem: finalidade, cidade, valor, pagamento, prazo).
+const FALTA = { finalidade: 'se é compra, aluguel ou temporada', regiao: 'a cidade ou o bairro', valor: 'a faixa de valor',
+  pagamento: 'a forma de pagamento', prazo: 'para quando precisa' };
+const ORDEM = ['finalidade', 'regiao', 'valor', 'pagamento', 'prazo'];
+const faltam = ORDEM.filter(f => (r.faltam || []).includes(f));
+let proximo;
+if (faltam[0] === 'finalidade') {
+  proximo = 'Falta saber se é compra, aluguel ou temporada: pergunte só isso, numa pergunta curta, e depois busque.';
+} else if (faltam.length) {
+  proximo = 'Se você ainda não mostrou imóveis nesta conversa, chame buscar_imoveis com o que a pessoa já disse ' +
+    'e mostre o que encontrou ANTES de fazer qualquer pergunta. Depois de mostrar, se quiser refinar, faça UMA pergunta só, ' +
+    `sobre ${FALTA[faltam[0]]}. Não pergunte o resto agora.`;
+} else {
+  proximo = 'O perfil está completo: não precisa perguntar mais nada sobre ele.';
+}
 const avisos = [];
 if (r.qualificou_agora === true) avisos.push('lead_qualificado');
 if (v.quer_alerta === true) avisos.push('quer_alerta');      // repetido? a chave_unica do aviso barra
 return { json: {
   telefone: r.telefone, avisos,
-  retorno: { ok: true, falta_saber: (r.faltam || []).map(f => FALTA[f] || f) },
+  retorno: { ok: true, proximo_passo: proximo },
 } };
 """
 
@@ -1322,16 +1403,17 @@ return [
   c('A2', 'valor negativo', 'erro', { valor_max: -5 }),
   c('A3', 'mínimo maior que o máximo', 'erro', { valor_min: 300000, valor_max: 200000 }),
   c('A4', 'código de imóvel inválido', 'erro', { imovel_interesse: 'casa azul' }),
-  c('A5', 'compra, casa, Bragança', ['faixa de valor', 'forma de pagamento', 'para quando precisa'],
+  // "espera" = trecho que o proximo_passo tem de conter (a orientação manda buscar antes e UMA pergunta só).
+  c('A5', 'compra, casa, Bragança: buscar antes, depois só o valor', 'UMA pergunta só, sobre a faixa de valor.',
     { finalidade: 'compra', tipo_imovel: 'casa', regiao: 'Bragança' }),
-  c('A6', 'até 200 mil, "Minha Casa Minha Vida" (sem repetir o resto)', ['para quando precisa'],
+  c('A6', 'até 200 mil, "Minha Casa Minha Vida" (sem repetir o resto)', 'sobre para quando precisa.',
     { valor_max: 200000, financiamento: 'Minha Casa Minha Vida' }),
-  c('A7', 'interesse "fake-0001" (minúsculo)', ['para quando precisa'], { imovel_interesse: 'fake-0001' }),
-  c('A8', 'mesmo interesse de novo (não repete)', ['para quando precisa'], { imovel_interesse: 'FAKE-0001' }),
-  c('A9', 'prazo: qualifica (gera 1 aviso)', [], { prazo: 'ate_3_meses' }),
-  c('A10', 'muda a região depois de qualificado (sem aviso novo)', [], { regiao: 'Bragança, Centro' }),
-  c('A11', 'aceita alerta (gera 1 aviso)', [], { quer_alerta: true }),
-  c('A12', 'aceita alerta de novo (sem aviso novo)', [], { quer_alerta: true }),
+  c('A7', 'interesse "fake-0001" (minúsculo)', 'sobre para quando precisa.', { imovel_interesse: 'fake-0001' }),
+  c('A8', 'mesmo interesse de novo (não repete)', 'sobre para quando precisa.', { imovel_interesse: 'FAKE-0001' }),
+  c('A9', 'prazo: qualifica (gera 1 aviso)', 'perfil está completo', { prazo: 'ate_3_meses' }),
+  c('A10', 'muda a região depois de qualificado (sem aviso novo)', 'perfil está completo', { regiao: 'Bragança, Centro' }),
+  c('A11', 'aceita alerta (gera 1 aviso)', 'perfil está completo', { quer_alerta: true }),
+  c('A12', 'aceita alerta de novo (sem aviso novo)', 'perfil está completo', { quer_alerta: true }),
 ];
 """
 
@@ -1349,8 +1431,11 @@ return [
 
 JS_CONFERIR_FASE5 = r"""// Compara cada resposta com o esperado. O estado final no banco é conferido pelo script.
 const linha = (c, r) => {
-  const obtido = r.erro ? 'erro' : (r.ok === true ? (Array.isArray(r.falta_saber) ? r.falta_saber : 'ok') : r);
-  const ok = JSON.stringify(obtido) === JSON.stringify(c.espera);
+  // atualizar_lead: "espera" é um trecho do proximo_passo (e não pode voltar lista de pendências);
+  // pedir_humano e erros: comparação exata ('ok' / 'erro').
+  const obtido = r.erro ? 'erro' : (r.ok === true ? (typeof r.proximo_passo === 'string' ? r.proximo_passo : 'ok') : r);
+  const ok = c.espera === 'erro' || c.espera === 'ok' ? obtido === c.espera
+    : typeof obtido === 'string' && obtido.includes(c.espera) && !('falta_saber' in r);
   return { json: { caso: c.caso, descricao: c.descricao, esperado: JSON.stringify(c.espera),
     obtido: JSON.stringify(obtido), resultado: ok ? 'PASSOU' : 'FALHOU', telefone: c.telefone } };
 };
@@ -1526,9 +1611,8 @@ main_nodes = [
         [("codigo", "string", "Código do imóvel, exatamente como veio da busca (ex.: TF-0131).")]),
     ferramenta("atualizar_lead", WF_ATUALIZAR, NOME_ATUALIZAR, [3900, 640],
         "Salva no perfil do cliente o que ele disse sobre o imóvel que procura. Mande só os dados NOVOS "
-        "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e o que ainda falta "
-        "saber, ou um campo erro explicando o valor inválido. O que falta saber é para refinar depois: se "
-        "ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.",
+        "que a pessoa disse de fato; deixe vazio (ou 0/false) o que não mudou. Devolve ok e proximo_passo (siga essa "
+        "orientação: mostrar imóveis vem antes de perguntar), ou um campo erro explicando o valor inválido.",
         [("finalidade", "string", "compra, aluguel ou temporada. Vazio se não disse agora.", ""),
          ("tipo_imovel", "string", "casa, apartamento, casa de praia, terreno, lote, ponto comercial ou sitio. Vazio se não disse.", ""),
          ("regiao", "string", "Cidade e, se disse, o bairro (ex.: Bragança, Centro). Vazio se não disse.", ""),

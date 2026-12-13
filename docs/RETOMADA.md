@@ -1,7 +1,7 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 09/12/2026. **Fase 6, etapa 3 feita** (catálogo real; falta o seu reteste). **Fase 5 fechada**, **reteste do v9 aprovado** e garantias pós-v9 no código (ferramentas tolerantes e link do imóvel). Prompt v9.1 (só os exemplos de código trocados). **Repositório publicado** no GitHub (seção abaixo). Progresso: 62%.
+> Última atualização: 13/12/2026. **Fase 6, etapa 3 feita**, reteste de 13/12 com 8/12 e os 4 achados corrigidos (falta o reteste curto). **Fase 5 fechada**, **reteste do v9 aprovado** e garantias pós-v9 no código (ferramentas tolerantes e link do imóvel). Prompt v9.1 (só os exemplos de código trocados). **Repositório publicado** no GitHub (seção abaixo). Progresso: 62%.
 
 ## Próximo passo
 
@@ -9,12 +9,15 @@
    - roteiro de chat da fase 5;
    - reteste do v5;
    - diagnóstico de lentidão.
-2. **Fase 6, etapa 3: feita em 09/12, falta o seu reteste no chat.**
-   - `buscar_imoveis` e `ver_imovel` leem `${SITE_URL}/api/imoveis.json`, pelo nó HTTP Request "Catálogo do site".
-   - Site fora do ar → `catalogo_indisponivel` + a garantia `catalogo_pelo_codigo`.
-   - Roteiro A1–H2, inclusive o site fora do ar simulado com `CATALOGO_URL` no `.env`, em
-     `docs/COMO-FUNCIONA.md`, "Fase 6, etapa 3". **Quem roda é você.** Depois do reteste, a fase 6
-     fecha (75%).
+2. **Fase 6, etapa 3: reteste de 13/12 deu 8/12, sem nenhuma invenção. Os 4 achados foram corrigidos no
+   código** (prompt sem mudança), e falta o **reteste curto: A1 (2 vezes), B1, D1 e H1**. O roteiro está em
+   `docs/COMO-FUNCIONA.md`, "Reteste da etapa 3 (13/12)". Quem roda é você. Depois dele, a fase 6 fecha (75%).
+   - `atualizar_lead` devolve `proximo_passo` (uma orientação: buscar e mostrar antes, depois UMA pergunta), e não
+     mais a lista `falta_saber`.
+   - Garantia nova `cartoes_pelo_codigo`: a busca achou e a resposta não cita → os cartões entram pelo código.
+   - "casa" busca também casa de praia.
+   - Catálogo fora do ar não vira "não temos" nem oferta de aviso.
+   - Link do cartão numa linha própria, e condomínio com "/mês".
 3. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
@@ -48,7 +51,9 @@
   - campos não essenciais das ferramentas opcionais (padrão no 4º parâmetro do `$fromAI`);
   - "(ex.: …)" depois de pergunta removido (`exemplo_removido_pelo_codigo`);
   - descrição do `prazo` só com códigos internos;
-  - catálogo fora do ar: resposta com imóvel ou preço trocada por frase fixa com o link (`catalogo_pelo_codigo`).
+  - catálogo fora do ar: resposta com imóvel, preço, "não temos" ou oferta de aviso trocada por frase fixa com o link
+    (`catalogo_pelo_codigo`);
+  - cartões dos imóveis achados quando a resposta não cita nenhum (`cartoes_pelo_codigo`, 13/12).
   Ver `docs/COMO-FUNCIONA.md`, de "Prompt: v5 → v6" até "Pós-v9".
 - **Modelos** (desde 02/12):
   - principal: Nemotron 3.5 Lightning com raciocínio `low` (de 5 a 22 s por resposta no reteste);
@@ -88,6 +93,7 @@
    - não mexer no webhook da instância `principal`;
    - nada de LLM pago (limite de 50 requisições por dia nos modelos `:free`);
    - não exibir segredos do `.env`;
-   - antes da fase 7, fazer a rotação de segredos;
+   - antes da fase 7, a rotação de segredos é **OBRIGATÓRIA**: em 13/12 os valores de `AGENTE_DB_PASSWORD` e
+     `N8N_ENCRYPTION_KEY` apareceram num print do chat de teste;
    - ao fechar cada fase, atualizar o `docs/ROADMAP.md` e commitar junto;
    - trabalhar por etapas e **parar** para aprovação ao fim de cada uma.

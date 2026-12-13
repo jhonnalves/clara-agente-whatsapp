@@ -103,7 +103,18 @@ for (const [caso, desc, p, ok] of V) { const r = validarLead(p); checa('atualiza
 
 const montar = (sql, valid) => rodar(code(atualizar, 'Montar retorno'), { $json: sql, $: $de({ Validar: valid }) }).json;
 let m = montar({ telefone: 't', faltam: ['valor', 'prazo'], qualificou_agora: false }, { quer_alerta: false });
-checa('atualizar_lead', 'M1', 'falta_saber em português, sem aviso', JSON.stringify(m.retorno.falta_saber) === '["faixa de valor","para quando precisa"]' && m.avisos.length === 0, JSON.stringify(m));
+// Reteste de 13/12: sem lista de pendências; uma orientação (proximo_passo): buscar antes, depois UMA pergunta.
+checa('atualizar_lead', 'M1', 'proximo_passo: buscar e mostrar antes, depois UMA pergunta (valor), sem lista e sem aviso',
+  !('falta_saber' in m.retorno) && m.retorno.ok === true && m.avisos.length === 0 &&
+  m.retorno.proximo_passo === 'Se você ainda não mostrou imóveis nesta conversa, chame buscar_imoveis com o que a pessoa já disse e mostre o que encontrou ANTES de fazer qualquer pergunta. Depois de mostrar, se quiser refinar, faça UMA pergunta só, sobre a faixa de valor. Não pergunte o resto agora.', JSON.stringify(m));
+const pp = faltam => montar({ telefone: 't', faltam, qualificou_agora: false }, { quer_alerta: false }).retorno.proximo_passo;
+checa('atualizar_lead', 'M1b', 'falta a finalidade: pergunta só isso (sem ela a busca não fica certa)',
+  pp(['finalidade', 'valor', 'prazo']) === 'Falta saber se é compra, aluguel ou temporada: pergunte só isso, numa pergunta curta, e depois busque.');
+checa('atualizar_lead', 'M1c', 'ordem de prioridade: cidade antes de valor; pagamento antes de prazo',
+  pp(['prazo', 'valor', 'regiao']).includes('sobre a cidade ou o bairro.') && pp(['prazo', 'pagamento']).includes('sobre a forma de pagamento.'));
+checa('atualizar_lead', 'M1d', 'nada falta: perfil completo, sem pergunta', pp([]) === 'O perfil está completo: não precisa perguntar mais nada sobre ele.');
+checa('atualizar_lead', 'M1e', 'só UM item citado, nunca a lista', (() => { const t = pp(['valor', 'pagamento', 'prazo']);
+  return t.includes('faixa de valor') && !t.includes('forma de pagamento') && !t.includes('para quando precisa'); })());
 m = montar({ telefone: 't', faltam: [], qualificou_agora: true }, { quer_alerta: true });
 checa('atualizar_lead', 'M2', 'qualificou agora + alerta = 2 avisos', JSON.stringify(m.avisos) === '["lead_qualificado","quer_alerta"]', JSON.stringify(m));
 m = montar({ error: 'violates check constraint' }, { quer_alerta: true });
@@ -503,23 +514,23 @@ const respLI = (output, passos) => respLink(output, passos, { quer_alerta: false
 const casosLI = [
   ['LI1', 'texto exato da msg 1 (id 159): "Ver no site: <url>" na última linha do cartão',
     () => respLI(MSG1_V9, [passoIn('buscar_imoveis', BUSCA_1), passoIn('atualizar_lead', '[{"ok":true,"falta_saber":[]}]')]),
-    r => r.output === MSG1_V9.replace('Minha Casa Minha Vida.\n\n', 'Minha Casa Minha Vida.\nVer no site: ' + URL1 + '\n\n') &&
+    r => r.output === MSG1_V9.replace('Minha Casa Minha Vida.\n\n', 'Minha Casa Minha Vida.  \nVer no site: ' + URL1 + '\n\n') &&
          r.tools.includes('link_imovel_pelo_codigo')],
   ['LI2', 'cartão que já tem a url → não mexe',
     () => respLI('*FAKE-0001* – Casa\nPreço: R$ 185.000\nVer no site: ' + URL1, [passoIn('buscar_imoveis', BUSCA_1)]),
     r => r.output === '*FAKE-0001* – Casa\nPreço: R$ 185.000\nVer no site: ' + URL1 && !r.tools.includes('link_imovel_pelo_codigo')],
   ['LI3', 'cartão vindo de ver_imovel sem a url → acrescenta',
     () => respLI('*FAKE-0001* – Casa no Centro\nPreço: R$ 185.000\n\nQuer visitar?', [passoIn('ver_imovel', VER_1)]),
-    r => r.output === '*FAKE-0001* – Casa no Centro\nPreço: R$ 185.000\nVer no site: ' + URL1 + '\n\nQuer visitar?'],
+    r => r.output === '*FAKE-0001* – Casa no Centro\nPreço: R$ 185.000  \nVer no site: ' + URL1 + '\n\nQuer visitar?'],
   ['LI4', 'só menção, sem preço (resposta de disponibilidade) → não mexe',
     () => respLI('Sim, a *FAKE‑0001* continua disponível!  \n\nQuer que eu chame um corretor?', [passoIn('ver_imovel', VER_1)]),
     r => r.output === 'Sim, a *FAKE‑0001* continua disponível!  \n\nQuer que eu chame um corretor?' && !r.tools.includes('link_imovel_pelo_codigo')],
   ['LI5', 'dois cartões em parágrafos separados → cada um ganha o seu link',
     () => respLI('*FAKE-0001* – Casa\nR$ 185.000\n\n*FAKE-0002* – Apartamento\nR$ 1.500/mês', [passoIn('buscar_imoveis', BUSCA_2)]),
-    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000\nVer no site: ' + URL1 + '\n\n*FAKE-0002* – Apartamento\nR$ 1.500/mês\nVer no site: ' + URL2],
+    r => r.output === '*FAKE-0001* – Casa\nR$ 185.000  \nVer no site: ' + URL1 + '\n\n*FAKE-0002* – Apartamento\nR$ 1.500/mês  \nVer no site: ' + URL2],
   ['LI6', 'dois imóveis no MESMO parágrafo (não dá para achar o bloco com segurança) → no fim, com o código',
     () => respLI('1. *FAKE-0001* – Casa, R$ 185.000\n2. *FAKE-0002* – Apto, R$ 1.500/mês\n\nQual te interessa?', [passoIn('buscar_imoveis', BUSCA_2)]),
-    r => r.output === '1. *FAKE-0001* – Casa, R$ 185.000\n2. *FAKE-0002* – Apto, R$ 1.500/mês\n\nQual te interessa?\n\nVer no site (FAKE-0001): ' + URL1 + '\nVer no site (FAKE-0002): ' + URL2],
+    r => r.output === '1. *FAKE-0001* – Casa, R$ 185.000\n2. *FAKE-0002* – Apto, R$ 1.500/mês\n\nQual te interessa?\n\nVer no site (FAKE-0001): ' + URL1 + '  \nVer no site (FAKE-0002): ' + URL2],
   ['LI7', 'código que NÃO veio de ferramenta neste turno → não mexe',
     () => respLI('*FAKE-0001* – Casa\nR$ 185.000', [passoIn('atualizar_lead', '[{"ok":true,"falta_saber":[]}]')]),
     r => r.output === '*FAKE-0001* – Casa\nR$ 185.000'],
@@ -588,10 +599,10 @@ for (const [tool, campos] of Object.entries(CAMPOS_ESPERADOS)) {
   const daIA = Object.entries(valores).filter(([, v]) => String(v).includes('$fromAI')).map(([k]) => k).sort();
   checa('ferramentas', `CF ${tool}`, 'todos os campos da IA conferidos', JSON.stringify(daIA) === JSON.stringify(Object.keys(campos).sort()), daIA.join());
 }
-checa('fluxo', 'G12', 'v9: atualizar_lead diz que o que falta saber é para depois de buscar', (() => {
+checa('fluxo', 'G12', '13/12: atualizar_lead fala de proximo_passo (mostrar antes de perguntar), sem "o que falta saber"', (() => {
   const d = ferr('atualizar_lead').parameters.description;
-  return d.includes('O que falta saber é para refinar depois: se ainda não mostrou imóveis e já sabe finalidade, tipo e cidade, chame buscar_imoveis antes de perguntar.') &&
-    !/cadastro|perfil anotado|cham[aá]-la/.test(d);
+  return d.includes('Devolve ok e proximo_passo (siga essa orientação: mostrar imóveis vem antes de perguntar)') &&
+    !/falta saber|cadastro|perfil anotado|cham[aá]-la/.test(d);
 })());
 checa('fluxo', 'G11', 'v8: quer_alerta sem "chamá-la" e sem "perfil anotado" (a IA copiava)', (() => {
   const d = descCampo('atualizar_lead', 'quer_alerta');
