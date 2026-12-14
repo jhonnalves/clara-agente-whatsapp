@@ -1,30 +1,33 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 13/12/2026. **Fase 6, etapa 3 feita**, reteste de 13/12 com 8/12 e os 4 achados corrigidos; reteste curto: A1 e B1 ok, faltam H1 e D1. **Fase 5 fechada**, **reteste do v9 aprovado** e garantias pós-v9 no código (ferramentas tolerantes e link do imóvel). Prompt v9.1 (só os exemplos de código trocados). **Repositório publicado** no GitHub (seção abaixo). Progresso: 62%.
+> Última atualização: 14/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Próximo: rotação de segredos (OBRIGATÓRIA) e depois a fase 7.** Fase 5 fechada, reteste do v9 aprovado e garantias pós-v9 no código. Prompt v9.1 (só os exemplos de código trocados). **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
 
 ## Próximo passo
 
-1. **Post da Clara no LinkedIn** (tarefa do usuário). Material para isso em `docs/COMO-FUNCIONA.md`:
-   - roteiro de chat da fase 5;
-   - reteste do v5;
-   - diagnóstico de lentidão.
-2. **Fase 6, etapa 3: reteste de 13/12 deu 8/12, sem nenhuma invenção. Os 4 achados foram corrigidos no
-   código** (prompt sem mudança). No reteste curto da tarde, **A1 e B1 passaram**, e o aviso oferecido com imóvel
-   achado virou a garantia `aviso_fora_de_hora_pelo_codigo`. **Falta rodar H1 e D1** (o modelo bateu o limite
-   diário em 13/12). O roteiro está em `docs/COMO-FUNCIONA.md`, "Reteste da etapa 3 (13/12)". Quem roda é você.
-   Depois dele, a fase 6 fecha (75%).
-   - `atualizar_lead` devolve `proximo_passo` (uma orientação: buscar e mostrar antes, depois UMA pergunta), e não
-     mais a lista `falta_saber`.
-   - Garantia nova `cartoes_pelo_codigo`: a busca achou e a resposta não cita → os cartões entram pelo código.
-   - "casa" busca também casa de praia.
-   - Catálogo fora do ar não vira "não temos" nem oferta de aviso.
-   - Link do cartão numa linha própria, e condomínio com "/mês".
-   - Aviso oferecido com imóvel na tela → trocado por "Quer mais detalhes sobre ele ou que eu chame um corretor
-     para combinar uma visita?" (`aviso_fora_de_hora_pelo_codigo`).
-3. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
+1. **Rotação de segredos (OBRIGATÓRIA, antes da fase 7).** Em 13/12 os valores de `AGENTE_DB_PASSWORD` e
+   `N8N_ENCRYPTION_KEY` apareceram num print do chat de teste. Com backup antes, trocar:
+   - `N8N_ENCRYPTION_KEY`, recriptografando as credenciais do n8n;
+   - `AGENTE_DB_PASSWORD`;
+   - `EVOLUTION_API_KEY` (hoje fraca).
+   Detalhes no `ROADMAP.md`, linha "Antes da fase 7: rotação de segredos". A fase 7 não começa sem isso.
+2. **Fase 7: ligar no WhatsApp** (QR Code, webhook da `principal` com OK, credencial da Evolution, modelo pago a
+   decidir). Ver `ROADMAP.md`.
+3. **Post da Clara no LinkedIn** (tarefa do usuário). Material em `docs/COMO-FUNCIONA.md`: roteiro de chat da
+   fase 5, reteste do v5 e diagnóstico de lentidão.
+4. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
+
+## Fase 6 fechada (14/12)
+
+- Catálogo real do site nas ferramentas (`/api/imoveis.json`, contrato v1), com `catalogo_indisponivel` e a
+  garantia `catalogo_pelo_codigo` quando o site falha.
+- Reteste de 13/12: 8/12, os 4 achados corrigidos no código (`proximo_passo` no `atualizar_lead`,
+  `cartoes_pelo_codigo`, "casa" com casa de praia, cartão e condomínio).
+- Garantia `aviso_fora_de_hora_pelo_codigo` (aviso oferecido com imóvel na tela).
+- Reteste curto 5/5: A1 (1265, 1268), B1 (1271), D1 (1277) e H1 (1279). Ver `docs/COMO-FUNCIONA.md`,
+  "Reteste da etapa 3 (13/12)".
 
 ## Repositório público (desde 09/12)
 

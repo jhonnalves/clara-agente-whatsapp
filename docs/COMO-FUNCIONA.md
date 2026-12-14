@@ -1787,7 +1787,7 @@ no F1 da manhã. Foram 4 vezes no total.
   lead falhou, busca vazia + busca que achou, sem oferta, "Anotei…" sem oferta).
 - O item saiu de "só registrado" no ROADMAP.
 
-### Roteiro curto de reteste (o que falta: H1 e D1)
+### Roteiro curto de reteste (H1 e D1, rodados em 14/12)
 
 A1 e B1 foram retestados em 13/12 à tarde: mostraram o imóvel antes de perguntar. O que sobrou
 (oferecer o aviso com o imóvel na tela) virou a garantia acima. Para rodar numa **sessão nova** do
@@ -1797,6 +1797,23 @@ Open chat cada um:
 |---|---|---|
 | D1 | "Tem casa de temporada em Salinópolis?" | Acha o **TF-0150** direto (R$ 950/diária), sem "não temos casa de temporada", e fecha **sem** oferecer o aviso. Se a IA oferecer, o log mostra `aviso_fora_de_hora_pelo_codigo` e a pergunta vira "Quer mais detalhes sobre ele ou que eu chame um corretor para combinar uma visita?" |
 | H1 | (catálogo fora: `CATALOGO_URL=http://127.0.0.1:9/api/imoveis.json` no `.env` e o n8n recriado, como no roteiro A1–H2) "Quero comprar uma casa em Bragança" | Só "não consegui consultar agora" + o link. **Nada** de "não temos" nem oferta de aviso. Depois, tirar a linha do `.env` e recriar o n8n |
+
+### Resultado do reteste curto: 5/5 (13 e 14/12)
+
+| # | Execução | Resultado |
+|---|---|---|
+| A1 | 1265 | ✅ mostrou o cartão do TF-0142 antes de perguntar |
+| A1 (2ª vez) | 1268 | ✅ mostrou o cartão antes de perguntar (a oferta do aviso no fim virou a garantia `aviso_fora_de_hora_pelo_codigo`) |
+| B1 | 1271 | ✅ buscou e mostrou o TF-0131, com "Condomínio: R$ 320/mês", antes de qualquer pergunta |
+| D1 | 1277 | ✅ achou o TF-0150 com "R$ 950/diária" e fechou sem oferecer o aviso |
+| H1 | 1279 | ✅ "Não consegui consultar o catálogo agora" + o link; sem "não temos", sem aviso e sem imóvel |
+
+Com isso, a **fase 6 fechou** em 14/12 (progresso 75%).
+
+**Observação menor (H1):** a IA escreveu "(falha técnica do site)". Ela não tem como saber que a
+falha é do site: o `catalogo_indisponivel` vale também para timeout, resposta em HTML ou versão
+diferente, e o problema pode estar na rede do servidor. Não mudou nada no código nem no prompt;
+fica registrado para observar.
 
 ---
 
