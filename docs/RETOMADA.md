@@ -1,23 +1,27 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 14/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Próximo: rotação de segredos (OBRIGATÓRIA) e depois a fase 7.** Fase 5 fechada, reteste do v9 aprovado e garantias pós-v9 no código. Prompt v9.1 (só os exemplos de código trocados). **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
+> Última atualização: 19/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12) e `N8N_ENCRYPTION_KEY` (19/12). **Próximo: fase 7**, começando pela troca da `EVOLUTION_API_KEY`. Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
 
 ## Próximo passo
 
-1. **Rotação de segredos (OBRIGATÓRIA, antes da fase 7).** Em 13/12 os valores de `AGENTE_DB_PASSWORD` e
-   `N8N_ENCRYPTION_KEY` apareceram num print do chat de teste. Com backup antes, trocar:
-   - `N8N_ENCRYPTION_KEY`, recriptografando as credenciais do n8n;
-   - `AGENTE_DB_PASSWORD`;
-   - `EVOLUTION_API_KEY` (hoje fraca).
-   Detalhes no `ROADMAP.md`, linha "Antes da fase 7: rotação de segredos". A fase 7 não começa sem isso.
-2. **Fase 7: ligar no WhatsApp** (QR Code, webhook da `principal` com OK, credencial da Evolution, modelo pago a
-   decidir). Ver `ROADMAP.md`.
-3. **Post da Clara no LinkedIn** (tarefa do usuário). Material em `docs/COMO-FUNCIONA.md`: roteiro de chat da
-   fase 5, reteste do v5 e diagnóstico de lentidão.
-4. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
+1. **Fase 7: ligar no WhatsApp.** Começa pela troca da **`EVOLUTION_API_KEY`** (hoje fraca, **pendente**). Depois:
+   QR Code, webhook da `principal` com OK, credencial da Evolution e modelo pago a decidir. Ver `ROADMAP.md`.
+2. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
+
+## Rotação de segredos (concluída em 19/12)
+
+- Motivo: em 13/12 os valores de `AGENTE_DB_PASSWORD` e `N8N_ENCRYPTION_KEY` apareceram num print do chat de teste.
+- **`AGENTE_DB_PASSWORD`, 16/12:** `ALTER ROLE`, `.env` e credencial "Postgres Agente" reimportada. A antiga é recusada.
+- **`N8N_ENCRYPTION_KEY`, 19/12:** trocada no `.env` e no `config` da pasta de dados do n8n (os dois têm de ser iguais).
+  - Só trocar a chave e reimportar as credenciais **não basta** no n8n 2.49: ela também embrulha as chaves internas da
+    tabela `deployment_key`, e sem elas o n8n não sobe (foi a falha da 1ª tentativa, restaurada pelo backup).
+  - Caminho que funcionou: backup, exportar as credenciais, parar o n8n, reembrulhar a `deployment_key` com a chave
+    nova (`UPDATE`; um trigger proíbe apagar), trocar no `config` e no `.env`, recriar o n8n e reimportar.
+- Backups em `~/backups-agente/` no WSL (pasta 700, fora do repo). Eles guardam os segredos **antigos**: servem para
+  restaurar o estado daquela data.
 
 ## Fase 6 fechada (14/12)
 
@@ -101,7 +105,6 @@
    - não mexer no webhook da instância `principal`;
    - nada de LLM pago (limite de 50 requisições por dia nos modelos `:free`);
    - não exibir segredos do `.env`;
-   - antes da fase 7, a rotação de segredos é **OBRIGATÓRIA**: em 13/12 os valores de `AGENTE_DB_PASSWORD` e
-     `N8N_ENCRYPTION_KEY` apareceram num print do chat de teste;
+   - no início da fase 7, trocar a `EVOLUTION_API_KEY` (a única rotação que falta);
    - ao fechar cada fase, atualizar o `docs/ROADMAP.md` e commitar junto;
    - trabalhar por etapas e **parar** para aprovação ao fim de cada uma.
