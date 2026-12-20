@@ -11,6 +11,21 @@ resumo de "perguntas de entrevista" com respostas curtas.
 
 ---
 
+## Fase 7: a entrada agora é o porteiro
+
+Os nós "Webhook Evolution", "Teste manual", "Payloads de teste", "Filtro de segurança" e "Extrair dados" descritos
+abaixo saíram do principal e ficam no workflow `TF | porteiro WhatsApp`. O principal começa em "Chamado por outro
+workflow" e segue para a "Deduplicação"; o resto do fluxo é o mesmo.
+
+- **O que faz:** confere a senha do webhook, filtra (número, instância, idade da mensagem) e chama o principal só com
+  7 campos. O token da Evolution e a senha não passam adiante.
+- **Por que existe:** o n8n só permite ligar ou desligar o histórico de execuções por workflow. Separado, o porteiro
+  não guarda nada de quem não está na lista, e o principal continua com 72 h de execuções para investigação.
+- **Na Evolution (20/12):** `DATABASE_SAVE_DATA_CONTACTS=false`, `DATABASE_SAVE_DATA_CHATS=false` e
+  `DATABASE_SAVE_DATA_HISTORIC=false`. No código da Evolution, `HISTORIC` decide se as conversas e as mensagens do
+  histórico que o celular manda ao ler o QR Code são gravadas. A gravação das mensagens novas (`NEW_MESSAGE`) continua
+  ligada: é dela que sai o reenvio quando o cliente vê "Aguardando mensagem".
+
 ## Visão do fluxo
 
 ```

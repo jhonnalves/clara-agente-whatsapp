@@ -35,6 +35,9 @@ services:
       # LGPD: execuções (com conteúdo de mensagens) são apagadas após 72h.
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=72
+      # O porteiro não guarda execuções, mas o n8n só as ESCONDE na hora: a linha sai do banco na
+      # faxina seguinte. Padrão: a cada 15 min. Aqui: 1 min (não muda as 72h das demais).
+      - EXECUTIONS_DATA_PRUNE_HARD_DELETE_INTERVAL=1
       # Padrões que mudam na 3.0 (relatório de migração de 28/11/2026). Fixados com o valor de
       # HOJE para que a ida à 3.0 não mude nada sem decisão nossa.
       - N8N_UNVERIFIED_PACKAGES_ENABLED=true       # 3.0: false. O nó da Evolution é pacote da comunidade.

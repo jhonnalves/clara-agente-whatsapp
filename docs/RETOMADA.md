@@ -1,15 +1,49 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 19/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12) e `N8N_ENCRYPTION_KEY` (19/12). **Próximo: fase 7**, começando pela troca da `EVOLUTION_API_KEY`. Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
+> Última atualização: 20/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12), `N8N_ENCRYPTION_KEY` (19/12) e `EVOLUTION_API_KEY` (19/12). **Fase 7 em andamento:** etapas 1 e 2 feitas (a 2, porteiro, aplicada no n8n real e na Evolution em 20/12). Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
 
 ## Próximo passo
 
-1. **Fase 7: ligar no WhatsApp.** Começa pela troca da **`EVOLUTION_API_KEY`** (hoje fraca, **pendente**). Depois:
-   QR Code, webhook da `principal` com OK, credencial da Evolution e modelo pago a decidir. Ver `ROADMAP.md`.
+1. **Fase 7: ligar no WhatsApp** (seção abaixo). Próxima: **etapa 3** (envio), com OK.
 2. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
+
+## Fase 7: andamento
+
+| Etapa | O quê | Situação |
+|---|---|---|
+| 1 | `EVOLUTION_API_KEY` nova e URL da credencial da Evolution | ✅ 19/12 |
+| 2 | Proteções: porteiro, senha no webhook, instância, idade, gravação na Evolution | ✅ 20/12 |
+| 3 | Envio, com 2ª conferência da lista de números antes de enviar | ⬜ |
+| 4 | Publicar o principal e depois o porteiro; apontar o webhook para a 5678 com a senha | ⬜ |
+| 5 | QR Code, com o envio desligado | ⬜ |
+| 6 | Teste real pelo número pessoal, modelos grátis | ⬜ |
+| 7 | Modelo pago | ⬜ |
+
+**Etapa 2, como ficou no código:**
+- `TFporteiroWhatsapp` ("TF | porteiro WhatsApp") é a única entrada do WhatsApp: senha (cabeçalho `x-senha-porteiro`,
+  valor em `WEBHOOK_SENHA`), filtro e só então o principal. Sem a senha: 403.
+- O filtro aceita só a instância de `EVOLUTION_INSTANCE` (vazia = ninguém passa) e descarta mensagem com mais de
+  `MENSAGEM_IDADE_MAX_MIN` minutos (padrão 10) ou sem data.
+- O porteiro não guarda execuções; o principal guarda por 72 h. No n8n 2.49, "não guardar" só **esconde** a execução
+  na hora: a linha sai do banco na faxina seguinte, que passou de 15 para 1 min
+  (`EXECUTIONS_DATA_PRUNE_HARD_DELETE_INTERVAL=1`). Bytes da linha apagada podem ficar no espaço livre do arquivo
+  SQLite até serem reaproveitados.
+- **1ª aplicação (19/12) desfeita:** o script de aplicação falhou numa linha de resumo e restaurou o backup, mas não
+  parou (o tratador de erro também rodava dentro dos `$(...)`, e o `exit` encerrava só o subshell).
+- **Aplicada em 20/12**, com backup novo em `~/backups-agente/etapa2-20261220-200128`:
+  - `WEBHOOK_SENHA` e `MENSAGEM_IDADE_MAX_MIN=10` no `.env`; credencial "Senha do webhook (porteiro)" (bate com o `.env`);
+  - `TFporteiroWhatsapp` e `TFagenteV1Principal` importados **despublicados**, iguais aos arquivos testados do repo;
+    publicadas continuam só as 5 sub-workflows; as 11 credenciais abrem; os outros workflows não mudaram;
+  - no `~/evolution/.env`: `DATABASE_SAVE_DATA_CONTACTS=false`, `DATABASE_SAVE_DATA_CHATS=false` e
+    `DATABASE_SAVE_DATA_HISTORIC=false` (o histórico do celular não é gravado ao ler o QR Code, etapa 5);
+  - `NEW_MESSAGE` continua **ligada**: é dela que sai o reenvio quando o cliente vê "Aguardando mensagem";
+  - Evolution igual a antes (instância desconectada, mesmo webhook, mesmas contagens de mensagens, contatos e conversas).
+- **Script novo (fora do repo):** qualquer falha (comando, `$(...)`, variável vazia, conferência, sinal) restaura o backup
+  **uma vez** e para. Ensaiado em cópias sem rede: 6 falhas forçadas, cada uma parou no ponto exato; a aplicação
+  sem erro foi até o fim. Testes depois: offline, integrado (porteiro 15/15, S0–S12) e 0 chamadas ao modelo.
 
 ## Rotação de segredos (concluída em 19/12)
 
@@ -20,6 +54,7 @@
     tabela `deployment_key`, e sem elas o n8n não sobe (foi a falha da 1ª tentativa, restaurada pelo backup).
   - Caminho que funcionou: backup, exportar as credenciais, parar o n8n, reembrulhar a `deployment_key` com a chave
     nova (`UPDATE`; um trigger proíbe apagar), trocar no `config` e no `.env`, recriar o n8n e reimportar.
+- **`EVOLUTION_API_KEY`, 19/12:** trocada na Evolution, no `.env` e na credencial do n8n. A antiga é recusada (401).
 - Backups em `~/backups-agente/` no WSL (pasta 700, fora do repo). Eles guardam os segredos **antigos**: servem para
   restaurar o estado daquela data.
 
@@ -94,10 +129,10 @@
    - O fluxo principal fica **despublicado**.
    - Na 2.49.8, quem aplica a publicação é o n8n rodando: espere cerca de 15 s.
 3. **Testes que não gastam IA:**
-   - offline: `node testes/*.test.js` (prompt, formatador, ferramentas, catálogo, fase 5, modelos),
+   - offline: `node testes/*.test.js` (prompt, formatador, ferramentas, catálogo, fase 5, modelos, porteiro),
      com o catálogo fixo `testes/fixtures/imoveis-v1.json`;
    - tudo integrado, num n8n descartável: `bash testes/rodar-testes-fase5.sh`, no WSL. Ele roda
-     T1–T10 (catálogo fixo, via servidor falso dentro do descartável), o catálogo fora do ar, S0–S9, as ferramentas da fase 5 e os cenários pelo webhook, e confere 0 chamadas ao
+     T1–T10 (catálogo fixo, via servidor falso dentro do descartável), o catálogo fora do ar, S0–S12, o porteiro (senha, filtro e rastro), as ferramentas da fase 5 e os cenários pelo webhook, e confere 0 chamadas ao
      modelo.
    - A fumaça `testes/fumaca-fase4.sh` **gasta** requisições: rode só com OK do usuário.
 4. **Outras regras:**
@@ -105,6 +140,6 @@
    - não mexer no webhook da instância `principal`;
    - nada de LLM pago (limite de 50 requisições por dia nos modelos `:free`);
    - não exibir segredos do `.env`;
-   - no início da fase 7, trocar a `EVOLUTION_API_KEY` (a única rotação que falta);
+   - a Clara não responde a ninguém além do número pessoal do usuário;
    - ao fechar cada fase, atualizar o `docs/ROADMAP.md` e commitar junto;
    - trabalhar por etapas e **parar** para aprovação ao fim de cada uma.

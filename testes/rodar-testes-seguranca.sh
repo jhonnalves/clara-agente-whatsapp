@@ -1,14 +1,12 @@
 #!/bin/bash
-# Testes de segurança S0–S9 do workflow "Agente Terra Firme - v1", via CLI do n8n.
+# Testes de segurança S0–S12 do workflow "TF | porteiro WhatsApp", via CLI do n8n.
 # Rodar DENTRO DO WSL, na raiz do repo:  bash testes/rodar-testes-seguranca.sh
 #
 # Não envia nada para o WhatsApp e não chama IA: os payloads são falsos e gerados
-# pelo nó "Payloads de teste". Nenhum workflow é publicado.
+# pelo nó "Payloads de teste". Nenhum workflow é publicado por este script.
 #
-# Obs.: a execução PARA no nó "Ferramenta fake" com "Workflow is not active".
-# É esperado: no n8n 2.x, sub-workflows só rodam em modo rascunho em execuções
-# MANUAIS (botão na interface). Via CLI elas exigem publicação. Os nós testados
-# aqui (filtro e deduplicação) rodam antes disso.
+# Obs.: pela CLI, o porteiro só consegue chamar o principal se ele estiver PUBLICADO. Por isso o
+# caminho normal é o rodar-testes-fase5.sh, que publica tudo num n8n descartável e chama este script.
 set -u
 cd "$(dirname "$0")/.."
 C=${N8N_CONTAINER:-agente_n8n}   # outro container: N8N_CONTAINER=nome bash ...
@@ -18,13 +16,13 @@ EXE="docker exec -e N8N_RUNNERS_BROKER_PORT=5699"
 q() { docker exec agente_postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\""; }
 
 A=$(q "select count(*) from mensagens_processadas")
-echo "######## RODADA 1: S0–S7 e S9 (ALLOWED_NUMBERS do .env)"
-$EXE $C n8n execute --id TFagenteV1Principal --rawOutput 2>/dev/null | docker exec -i $C node /tmp/relatorio.js
+echo "######## RODADA 1: S0–S7 e S9–S12 (ALLOWED_NUMBERS do .env)"
+$EXE $C n8n execute --id TFporteiroWhatsapp --rawOutput 2>/dev/null | docker exec -i $C node /tmp/relatorio.js
 B=$(q "select count(*) from mensagens_processadas")
 echo "linhas novas em mensagens_processadas: $((B-A)) (esperado 4)"
 
 echo; echo "######## RODADA 2: S8 (ALLOWED_NUMBERS vazio só neste processo)"
-$EXE -e ALLOWED_NUMBERS= $C n8n execute --id TFagenteV1Principal --rawOutput 2>/dev/null | docker exec -i $C node /tmp/relatorio.js S8
+$EXE -e ALLOWED_NUMBERS= $C n8n execute --id TFporteiroWhatsapp --rawOutput 2>/dev/null | docker exec -i $C node /tmp/relatorio.js S8
 C2=$(q "select count(*) from mensagens_processadas")
 echo "linhas novas em mensagens_processadas: $((C2-B)) (esperado 0)"
 docker exec $C rm -f /tmp/relatorio.js

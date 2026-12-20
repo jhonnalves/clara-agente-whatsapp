@@ -2,7 +2,7 @@
 # Testes da fase 5 SEM IA, num n8n DESCARTÁVEL (servidor ligado, sem portas, sem volume).
 # Uso (no WSL, na raiz do repo):  bash testes/rodar-testes-fase5.sh
 #
-# Roda: T1–T10 (catálogo real, cópia fixa), catálogo fora do ar (fase 6), S0–S9, as ferramentas
+# Roda: T1–T10 (catálogo real, cópia fixa), catálogo fora do ar (fase 6), S0–S12, as ferramentas
 # da fase 5 (atualizar_lead, pedir_humano, notificar admin) e cenários pelo WEBHOOK (o mesmo caminho do WhatsApp): pedido direto, silêncio, comandos #bot,
 # expiração da trava. Depois conta as chamadas ao modelo (tem que ser 0).
 #
@@ -37,11 +37,13 @@ ADM_EXISTIA=$(q "select count(*) from leads where telefone='$ADM'")
 A=$(q "select coalesce(max(id),0) from interacoes")
 q "delete from avisos where telefone_lead='$L'" >/dev/null; q "delete from leads where telefone='$L'" >/dev/null
 
+SENHA=$(openssl rand -hex 16)   # senha de teste: a real não entra no descartável
 docker rm -f $T >/dev/null 2>&1
 docker run -d --name $T --network "$NET" --env-file "$REPO/.env" \
   -e OPENROUTER_API_KEY= -e ALLOWED_NUMBERS="$ALLOWED,$L" \
   -e CATALOGO_URL=http://127.0.0.1:8099/api/imoveis.json \
-  -e N8N_ENCRYPTION_KEY=x$(head -c 18 /dev/urandom | base64 | tr -d '/+=') -e N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
+  -e WEBHOOK_SENHA="$SENHA" -e N8N_ENCRYPTION_KEY=x$(head -c 18 /dev/urandom | base64 | tr -d '/+=') -e N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
+  -e EXECUTIONS_DATA_PRUNE_HARD_DELETE_INTERVAL=1 \
   -e GENERIC_TIMEZONE=America/Belem -e TZ=America/Belem "$IMG" >/dev/null
 for i in $(seq 1 60); do docker logs $T 2>&1 | grep -q "Editor is now accessible" && break; sleep 2; done; sleep 3
 echo "descartável: $(docker inspect $T --format '{{.State.Status}}') | n8n $(docker exec $T n8n --version 2>/dev/null | tail -1) | OpenRouter FALSO (127.0.0.1:9)"
@@ -52,6 +54,7 @@ docker exec $T node -e '
 const e=process.env;
 require("fs").writeFileSync("/tmp/cred.json",JSON.stringify([
  {id:"TFpgAgente000001",name:"Postgres Agente",type:"postgres",data:{host:e.AGENTE_DB_HOST,database:e.AGENTE_DB_NAME,user:e.AGENTE_DB_USER,password:e.AGENTE_DB_PASSWORD,port:Number(e.AGENTE_DB_PORT),ssl:"disable",allowUnauthorizedCerts:false,sshTunnel:false}},
+ {id:"TFwebhookSenha01",name:"Senha do webhook (porteiro)",type:"httpHeaderAuth",data:{name:"x-senha-porteiro",value:e.WEBHOOK_SENHA}},
  {id:"TFopenRouter0001",name:"OpenRouter Agente",type:"openRouterApi",data:{apiKey:"chave-falsa-teste-fase5",url:"http://127.0.0.1:9/v1"}}]),{mode:0o600});'
 for i in 1 2 3; do
   R=$(docker exec $T sh -c 'n8n import:credentials --input=/tmp/cred.json 2>&1 | grep -iE "success|error" | tail -1')
@@ -68,7 +71,7 @@ ok "servidor falso do catálogo responde (versao 1, 12 imóveis)" \
    "$(docker exec $T node -e 'fetch(process.env.CATALOGO_URL).then(r=>r.json()).then(j=>console.log(j.versao+"|"+j.imoveis.length)).catch(e=>console.log("ERRO "+e.message))')" "1|12"
 docker exec $T mkdir -p /tmp/wf
 for f in tool-buscar-imoveis tool-ver-imovel testes-buscar-imoveis testes-catalogo notificar-admin tool-atualizar-lead \
-         tool-pedir-humano testes-fase5 agente-terra-firme-v1; do
+         tool-pedir-humano testes-fase5 agente-terra-firme-v1 porteiro-whatsapp; do
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error' | sed 's/^/  $f: /'"
 done
@@ -76,7 +79,7 @@ done
 # estas antes do fluxo principal). Em 01/12/2026 a publicação do "notificar admin" falhou uma vez
 # logo após o servidor subir e derrubou as seguintes em cascata. Por isso: até 3 tentativas cada,
 # e o teste PARA se alguma não publicar (em vez de rodar 15 minutos de cenários fadados a falhar).
-for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal; do
+for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal TFporteiroWhatsapp; do
   for tent in 1 2 3; do
     R=$(docker exec $T sh -c "n8n publish:workflow --id=$id 2>&1 | grep -iE 'error|cannot|failed'")
     [ -z "$R" ] && break
@@ -86,7 +89,7 @@ for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLe
 done
 echo "publicado SÓ no descartável; aguardando o servidor aplicar (fila a cada 15 s)..."; sleep 25
 ATIVOS=$(docker exec $T sh -c 'n8n list:workflow --active=true 2>/dev/null' | grep -c '^TF')
-echo "workflows ativos no descartável: $ATIVOS (esperado 6)"
+echo "workflows ativos no descartável: $ATIVOS (esperado 7)"
 
 echo; echo "######## T1–T10 (buscar_imoveis)"
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesBuscaImoveis --rawOutput 2>/dev/null > /tmp/f5t.out
@@ -116,8 +119,10 @@ for m in fora 500 html v2 lento; do
 done
 ok "modo ok de novo: as duas ferramentas acham o imóvel" "$(cat_teste ok)" "ok|ok|false"
 
-echo; echo "######## S0–S9 (segurança: param ANTES da IA)"
-cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh
+echo; echo "######## S0–S12 (segurança: param ANTES da IA)"
+cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh | tee /tmp/f5s.out
+ok "S0–S12 e S8: todos passaram" "$(grep -o 'TOTAL S: [0-9/]*' /tmp/f5s.out | tr '\n' ' ')" "TOTAL S: 13/13 TOTAL S: 13/13 "
+ok "S0–S12: 4 linhas novas na deduplicação; S8: nenhuma" "$(grep -oE 'processadas: [0-9]+' /tmp/f5s.out | tr '\n' ' ')" "processadas: 4 processadas: 0 "
 
 echo; echo "######## A1–A12 e P1–P3: ferramentas da fase 5, chamadas direto (sem IA)"
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesFase5 --rawOutput 2>/dev/null > /tmp/f5a.out
@@ -149,8 +154,42 @@ echo "-- texto do aviso de pedido humano (como vai chegar no seu WhatsApp na fas
 q "select texto from avisos where telefone_lead='$TF5' and tipo='pedido_humano' order by id limit 1" | sed 's/^/   /'
 
 echo; echo "######## Cenários pelo WEBHOOK (caminho do WhatsApp, sem envio e sem IA)"
-W=$(docker exec $T node -e 'fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(r=>console.log(r.status))')
+W=$(docker exec $T node -e 'fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json","x-senha-porteiro":process.env.WEBHOOK_SENHA},body:"{}"}).then(r=>console.log(r.status))')
 echo "webhook registrado no descartável: HTTP $W"
+
+echo "-- PORTEIRO: senha, filtro e rastro (fase 7, etapa 2)"
+docker cp $S/rastro.js $T:/tmp/rastro.js >/dev/null
+execs() { docker exec $T node /tmp/rastro.js execs "$1"; }            # execuções guardadas do workflow
+banco() { q "select (select count(*) from leads)||'/'||(select count(*) from interacoes)||'/'||(select count(*) from avisos)||'/'||(select count(*) from mensagens_processadas)||'/'||(select count(*) from chat_historico)"; }
+bate() {  # $1 senha (ou SEM), $2 telefone, $3 marca no texto, $4 instância, $5 idade em s → código HTTP
+  docker exec -e SN="$1" -e TEL="$2" -e MARCA="$3" -e INST="$4" -e IDADE="$5" $T node -e '
+const e=process.env,h={"content-type":"application/json"}; if(e.SN!=="SEM") h["x-senha-porteiro"]=e.SN==="CERTA"?e.WEBHOOK_SENHA:e.SN;
+fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:h,body:JSON.stringify({event:"messages.upsert",instance:e.INST,apikey:"TOKENFALSO"+e.MARCA,
+ data:{key:{remoteJid:e.TEL+"@s.whatsapp.net",fromMe:false,id:"TESTE-"+e.MARCA},pushName:"Nome"+e.MARCA,message:{conversation:"Quero falar com um atendente "+e.MARCA},messageType:"conversation",messageTimestamp:Math.floor(Date.now()/1000)-Number(e.IDADE)}})}).then(r=>console.log(r.status));'; }
+INST=$(grep -E '^EVOLUTION_INSTANCE=' "$REPO/.env" | cut -d= -f2- | tr -d '\r"')
+EST=5511900000001; M=ZQX$RUN
+BD0=$(banco); echo "banco antes: $BD0"; EP0=$(execs TFagenteV1Principal)
+ok "sem senha: recusada" "$(bate SEM $L ${M}A "$INST" 0)" "403"
+ok "senha errada: recusada (mesmo de número liberado)" "$(bate errada $L ${M}B "$INST" 0)" "403"
+ok "número NÃO liberado, senha certa: recebida e descartada" "$(bate CERTA $EST ${M}C "$INST" 0)" "200"
+ok "outra instância: recebida e descartada" "$(bate CERTA $L ${M}D outra 0)" "200"
+ok "mensagem de 1 hora atrás: recebida e descartada" "$(bate CERTA $L ${M}E "$INST" 3600)" "200"
+sleep 8
+ok "porteiro: nenhuma execução visível na tela" "$(docker exec $T node /tmp/rastro.js visiveis TFporteiroWhatsapp)" "0"
+for i in $(seq 1 26); do [ "$(execs TFporteiroWhatsapp)" = "0" ] && break; sleep 5; done
+ok "porteiro: linhas apagadas do banco do n8n em até 2 min" "$(execs TFporteiroWhatsapp)" "0"
+ok "o principal não foi chamado" "$(execs TFagenteV1Principal)" "$EP0"
+ok "banco do agente igual (leads/interações/avisos/deduplicação/memória)" "$(banco)" "$BD0"
+for x in A:sem_senha B:senha_errada C:nao_liberado D:outra_instancia E:antiga; do
+  ok "rastro de ${x#*:} nas tabelas e no log do n8n" "$(docker exec $T node /tmp/rastro.js procura "${M}${x%%:*}")|$(docker logs $T 2>&1 | grep -c "${M}${x%%:*}")" "0|0"
+done
+ok "número liberado, senha certa: aceita" "$(bate CERTA $L ${M}F "$INST" 0)" "200"
+sleep 10
+ok "número liberado chegou ao principal (1 execução guardada a mais)" "$(execs TFagenteV1Principal)" "$((EP0+1))"
+ok "e continua sem execução visível no porteiro" "$(docker exec $T node /tmp/rastro.js visiveis TFporteiroWhatsapp)" "0"
+ok "a execução do principal tem o texto, mas não o token nem a senha" "$(docker exec $T node /tmp/rastro.js conteudo "${M}F")" "texto=true token=false senha=false"
+q "delete from avisos where telefone_lead='$L'" >/dev/null
+q "delete from leads where telefone='$L'" >/dev/null
 N=0
 envia() {  # $1 telefone, $2 texto ("" = áudio)
   N=$((N+1))
@@ -159,8 +198,8 @@ const e=process.env; const audio=!e.TXT;
 const data={key:{remoteJid:e.TEL+"@s.whatsapp.net",fromMe:false,id:e.MID},pushName:"Lead Teste",
  message: audio?{audioMessage:{seconds:3}}:{conversation:e.TXT}, messageType: audio?"audioMessage":"conversation",
  messageTimestamp:Math.floor(Date.now()/1000)};
-fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json"},
- body:JSON.stringify({event:"messages.upsert",instance:"principal",data})}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));'
+fetch("http://localhost:5678/webhook/terra-firme-whatsapp",{method:"POST",headers:{"content-type":"application/json","x-senha-porteiro":process.env.WEBHOOK_SENHA},
+ body:JSON.stringify({event:"messages.upsert",instance:e.EVOLUTION_INSTANCE,data})}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));'
 }
 conta() { q "select count(*) from interacoes where telefone='$1' and id > $A"; }
 manda() {  # manda e espera a interação ser registrada

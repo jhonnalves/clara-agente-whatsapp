@@ -5,6 +5,7 @@
 # Grava linhas TESTE-* em mensagens_processadas (apague depois, se quiser).
 # n8n DESCARTÁVEL: banco vazio próprio (sem volume), chave aleatória, sem porta publicada.
 # Só a ferramenta fake é publicada AQUI DENTRO, para a CLI conseguir chamá-la.
+echo "Script antigo (fase 4), substituído: use  bash testes/rodar-testes-fase5.sh"; exit 1   # fase 7: a entrada mudou para o porteiro
 set -u
 echo "imagem do descartável: $(docker inspect agente_n8n --format "{{.Config.Image}}" | cut -d@ -f1)"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

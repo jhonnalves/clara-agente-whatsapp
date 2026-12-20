@@ -12,7 +12,13 @@ os.makedirs(OUT, exist_ok=True)
 
 CRED_PG = {"postgres": {"id": "TFpgAgente000001", "name": "Postgres Agente"}}
 CRED_OR = {"openRouterApi": {"id": "TFopenRouter0001", "name": "OpenRouter Agente"}}
+# Senha que a Evolution manda em toda chamada do webhook (cabeçalho). O valor fica no .env
+# (WEBHOOK_SENHA) e na credencial do n8n, nunca aqui.
+CRED_SENHA = {"httpHeaderAuth": {"id": "TFwebhookSenha01", "name": "Senha do webhook (porteiro)"}}
 WF_MAIN = "TFagenteV1Principal"
+NOME_MAIN = "Agente Terra Firme - v1"
+WF_PORTEIRO = "TFporteiroWhatsapp"   # fase 7: única porta de entrada do WhatsApp
+NOME_PORTEIRO = "TF | porteiro WhatsApp"
 WF_TOOL = "TFtoolBuscarImoveis"
 WF_VER = "TFtoolVerImovel"
 WF_TOOLTEST = "TFtestesBuscaImoveis"
@@ -29,6 +35,11 @@ NOME_PEDIR = "TF | tool pedir_humano"
 NOME_NOTIFICAR = "TF | notificar admin"
 SETTINGS = {"executionOrder": "v1", "timezone": "America/Belem",
             "callerPolicy": "workflowsFromSameOwner"}
+# O porteiro vê TODA mensagem que chega ao número (inclusive leads reais): não guarda execução nenhuma.
+SETTINGS_PORTEIRO = {**SETTINGS, "saveDataSuccessExecution": "none", "saveDataErrorExecution": "none",
+                     "saveManualExecutions": False, "saveExecutionProgress": False}
+# O principal só recebe o que passou pelo filtro: guarda tudo (72 h, EXECUTIONS_DATA_MAX_AGE).
+SETTINGS_MAIN = {**SETTINGS, "saveDataSuccessExecution": "all", "saveDataErrorExecution": "all"}
 
 def nid(name):  # ids estáveis entre gerações
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "tf/" + name))
@@ -56,7 +67,7 @@ def set_node(name, pos, fields):
         "options": {}})
 
 # ---------------------------------------------------------------- JS dos nós
-JS_PAYLOADS = r"""// PAYLOADS FALSOS para testar o filtro (S1–S9), no formato do webhook
+JS_PAYLOADS = r"""// PAYLOADS FALSOS para testar o filtro (S0–S12), no formato do webhook
 // MESSAGES_UPSERT da Evolution v2. Só roda quando você clica em "Execute workflow".
 // Nenhum nó deste workflow envia nada para o WhatsApp.
 const eu = String($env.ADMIN_NUMBER || '').replace(/\D/g, '');
@@ -64,19 +75,22 @@ if (!eu) throw new Error('ADMIN_NUMBER vazio no .env: preciso dele para montar o
 const semNove = eu.length === 13 ? eu.slice(0, 4) + eu.slice(5) : eu;
 const run = 'TESTE-' + Date.now();   // ids novos a cada execução
 
-const msg = (teste, esperado, key) => ({
+const instancia = String($env.EVOLUTION_INSTANCE || '').trim();
+const agora = Math.floor(Date.now() / 1000);
+
+const msg = (teste, esperado, key, extra = {}) => ({
   json: {
     _teste: teste,
     _esperado: esperado,
     body: {
       event: 'messages.upsert',
-      instance: 'principal',
+      instance: 'instance' in extra ? extra.instance : instancia,
       data: {
         key: { fromMe: false, id: `${run}-${teste}`, ...key },
         pushName: 'Teste',
         message: { conversation: `mensagem de teste ${teste}` },
         messageType: 'conversation',
-        messageTimestamp: Math.floor(Date.now() / 1000),
+        messageTimestamp: 'ts' in extra ? extra.ts : agora,
       },
     },
   },
@@ -94,11 +108,15 @@ return [
   // S9: a MESMA mensagem (mesmo id) entregue duas vezes
   msg('S9a', 'passa',     { remoteJid: `${eu}@s.whatsapp.net`, id: `${run}-S9` }),
   msg('S9b', 'duplicada', { remoteJid: `${eu}@s.whatsapp.net`, id: `${run}-S9` }),
+  // Fase 7: número liberado, mas a mensagem não serve
+  msg('S10', 'descarta', { remoteJid: `${eu}@s.whatsapp.net` }, { instance: 'outra' }),        // outra instância
+  msg('S11', 'descarta', { remoteJid: `${eu}@s.whatsapp.net` }, { ts: agora - 24 * 3600 }),    // de ontem
+  msg('S12', 'descarta', { remoteJid: `${eu}@s.whatsapp.net` }, { ts: undefined }),            // sem data
 ];
 // S8 (lista vazia) é testado rodando o workflow com ALLOWED_NUMBERS vazio.
 """
 
-JS_FILTRO = r"""// FILTRO DE SEGURANÇA: primeiro nó depois do webhook.
+JS_FILTRO = r"""// FILTRO DE SEGURANÇA: primeiro nó depois do webhook (que já conferiu a senha).
 // Regra de ouro: na dúvida, DESCARTA (fail closed). Nada de IA, banco ou envio antes daqui.
 const permitidos = String($env.ALLOWED_NUMBERS || '')
   .split(',').map(n => n.replace(/\D/g, '')).filter(Boolean);
@@ -116,6 +134,11 @@ function canonico(n) {
 }
 const permitidosTodos = new Set(permitidos.flatMap(variantes));
 
+// Só a instância configurada (vazia = ninguém passa).
+const instancia = String($env.EVOLUTION_INSTANCE || '').trim();
+// Mensagem antiga não é respondida: ao reconectar, o WhatsApp entrega o que chegou com o número fora do ar.
+const limiteMin = Number($env.MENSAGEM_IDADE_MAX_MIN) > 0 ? Number($env.MENSAGEM_IDADE_MAX_MIN) : 10;
+
 const aprovados = [];
 for (const item of $input.all()) {
   const corpo = item.json.body ?? item.json;
@@ -124,8 +147,12 @@ for (const item of $input.all()) {
 
   if (permitidosTodos.size === 0) continue;               // lista vazia = ninguém passa
   if (corpo?.event !== 'messages.upsert') continue;       // só mensagens recebidas
+  if (!instancia || corpo.instance !== instancia) continue; // outra instância da Evolution
   if (key.fromMe === true) continue;                      // enviada por nós: evita loop
   if (!key.id) continue;                                  // sem id não dá para deduplicar
+  const enviada = Number(corpo.data.messageTimestamp);    // segundos desde 1970
+  if (!(enviada > 0)) continue;                           // sem data: não dá para saber a idade
+  if (Math.abs(Date.now() / 1000 - enviada) > limiteMin * 60) continue; // antiga (ou data absurda)
   if (jid.endsWith('@g.us')) continue;                    // grupo
   if (jid.endsWith('@broadcast')) continue;               // status@broadcast e listas
   if (jid.endsWith('@newsletter')) continue;              // canais
@@ -1511,13 +1538,23 @@ def if_true(name, pos, expr):
 
 HORAS = "Number($env.HANDOFF_EXPIRA_HORAS) || 24"
 
-# ---------------------------------------------------------------- workflow principal
-main_nodes = [
+# ---------------------------------------------------------------- porteiro (fase 7, etapa 2)
+# Campos que o porteiro entrega ao principal. Só estes passam: o token da Evolution (campo "apikey" do
+# evento) e a senha do webhook ficam no porteiro, que não guarda execuções.
+CAMPOS_MENSAGEM = [(f, "string") for f in
+                   ("telefone", "message_id", "nome", "tipo_msg", "texto", "recebida_em", "_teste")]
+
+chamar_principal = call_sub("Chamar o principal", [900, 0], WF_MAIN, NOME_MAIN)
+# No WhatsApp o porteiro não espera a IA (entrega e termina); nos testes S0–S12 espera, para ler a resposta.
+chamar_principal["parameters"]["options"]["waitForSubWorkflow"] = "={{ !!$json._teste }}"
+
+porteiro_nodes = [
     node("Webhook Evolution", "n8n-nodes-base.webhook", 2, [0, 0], {
         "httpMethod": "POST", "path": "terra-firme-whatsapp",
+        "authentication": "headerAuth",   # sem a senha, o n8n responde 403 e nem cria execução
         "responseMode": "onReceived", "options": {}},
-        webhookId=nid("webhook-terra-firme")),
-    node("Teste manual (S1–S9)", "n8n-nodes-base.manualTrigger", 1, [0, 220], {}),
+        webhookId=nid("webhook-terra-firme"), credentials=CRED_SENHA),
+    node("Teste manual (S0–S12)", "n8n-nodes-base.manualTrigger", 1, [0, 220], {}),
     node("Payloads de teste", "n8n-nodes-base.code", 2, [220, 220], {"jsCode": JS_PAYLOADS}),
     node("Filtro de segurança", "n8n-nodes-base.code", 2, [460, 0], {"jsCode": JS_FILTRO}),
     set_node("Extrair dados", [680, 0], [
@@ -1529,6 +1566,32 @@ main_nodes = [
         ("recebida_em", "={{ $json.data.messageTimestamp ? DateTime.fromSeconds(Number($json.data.messageTimestamp)).toISO() : $now.toISO() }}", "string"),
         ("_teste", "={{ $json._teste ?? '' }}", "string"),
     ]),
+    chamar_principal,
+    node("Nota", "n8n-nodes-base.stickyNote", 1, [-40, -280], {
+        "width": 860, "height": 220,
+        "content": "## Porteiro do WhatsApp (fase 7)\n"
+                   "Única porta de entrada. Confere a **senha** (nó Webhook), aplica o **filtro** (lista de números, "
+                   "instância, idade da mensagem) e só então chama o principal.\n"
+                   "**Não guarda execuções:** mensagens de quem não está na lista não deixam rastro aqui. "
+                   "Para investigar a Clara, veja as execuções de *Agente Terra Firme - v1*.\n"
+                   "**Testes S0–S12:** *Execute workflow* a partir de *Teste manual* (não gastam IA)."}),
+]
+porteiro = {
+    "id": WF_PORTEIRO, "name": NOME_PORTEIRO, "active": False,
+    "settings": SETTINGS_PORTEIRO, "pinData": {}, "nodes": porteiro_nodes,
+    "connections": link(
+        ("Webhook Evolution", "Filtro de segurança", 0),
+        ("Teste manual (S0–S12)", "Payloads de teste", 0),
+        ("Payloads de teste", "Filtro de segurança", 0),
+        ("Filtro de segurança", "Extrair dados", 0),
+        ("Extrair dados", "Chamar o principal", 0),
+    ),
+}
+
+# ---------------------------------------------------------------- workflow principal
+main_nodes = [
+    # A porta do WhatsApp é o workflow do porteiro (senha + filtro). Aqui só chega mensagem aprovada.
+    gatilho_sub(CAMPOS_MENSAGEM),
     node("Deduplicação", "n8n-nodes-base.postgres", 2.6, [900, 0], {
         "operation": "executeQuery", "query": SQL_DEDUPE,
         "options": {"queryReplacement": "={{ $json.message_id }}",
@@ -1543,13 +1606,13 @@ main_nodes = [
             "combinator": "and"},
         "options": {}}),
     set_node("Mensagem pronta", [1340, -100], [
-        ("telefone", "={{ $('Extrair dados').item.json.telefone }}", "string"),
-        ("message_id", "={{ $('Extrair dados').item.json.message_id }}", "string"),
-        ("nome", "={{ $('Extrair dados').item.json.nome }}", "string"),
-        ("tipo_msg", "={{ $('Extrair dados').item.json.tipo_msg }}", "string"),
-        ("texto", "={{ $('Extrair dados').item.json.texto }}", "string"),
-        ("recebida_em", "={{ $('Extrair dados').item.json.recebida_em }}", "string"),
-        ("_teste", "={{ $('Extrair dados').item.json._teste }}", "string"),
+        ("telefone", "={{ $('Chamado por outro workflow').item.json.telefone }}", "string"),
+        ("message_id", "={{ $('Chamado por outro workflow').item.json.message_id }}", "string"),
+        ("nome", "={{ $('Chamado por outro workflow').item.json.nome }}", "string"),
+        ("tipo_msg", "={{ $('Chamado por outro workflow').item.json.tipo_msg }}", "string"),
+        ("texto", "={{ $('Chamado por outro workflow').item.json.texto }}", "string"),
+        ("recebida_em", "={{ $('Chamado por outro workflow').item.json.recebida_em }}", "string"),
+        ("_teste", "={{ $('Chamado por outro workflow').item.json._teste }}", "string"),
     ]),
     node("Duplicada: ignorar", "n8n-nodes-base.noOp", 1, [1340, 120], {}),
     if_node("Teste de segurança?", [1560, -100],
@@ -1681,25 +1744,21 @@ main_nodes = [
     node("Nota", "n8n-nodes-base.stickyNote", 1, [-40, -320], {
         "width": 900, "height": 280,
         "content": "## Agente Terra Firme - v1 (fase 5: lead e humano)\n"
-                   "**WhatsApp:** Webhook → Filtro → Extrair → Dedupe → Carregar lead → Decidir caminho → "
+                   "**WhatsApp:** *TF | porteiro WhatsApp* (senha + filtro) → Dedupe → Carregar lead → Decidir caminho → "
                    "(comando | silêncio | pedido direto | Agente) → Registrar.\n"
                    "**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter. "
                    "No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n"
-                   "**Testes S0–S9:** *Execute workflow* a partir de *Teste manual*: param ANTES da IA (não gastam nada).\n"
+                   "**Testes S0–S12:** ficam no porteiro; param aqui ANTES da IA (não gastam nada).\n"
                    "**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n"
                    "**Imóveis:** catálogo do site (`/api/imoveis.json`), lido nas ferramentas buscar_imoveis e ver_imovel.\n"
                    "Prompt: `prompts/` (ver PROMPT_VERSAO no gerador). Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
 main = {
-    "id": WF_MAIN, "name": "Agente Terra Firme - v1", "active": False,
-    "settings": SETTINGS, "pinData": {}, "nodes": main_nodes,
+    "id": WF_MAIN, "name": NOME_MAIN, "active": False,
+    "settings": SETTINGS_MAIN, "pinData": {}, "nodes": main_nodes,
     "connections": merge_conn(
         link(
-            ("Webhook Evolution", "Filtro de segurança", 0),
-            ("Teste manual (S1–S9)", "Payloads de teste", 0),
-            ("Payloads de teste", "Filtro de segurança", 0),
-            ("Filtro de segurança", "Extrair dados", 0),
-            ("Extrair dados", "Deduplicação", 0),
+            ("Chamado por outro workflow", "Deduplicação", 0),
             ("Deduplicação", "Mensagem nova?", 0),
             ("Mensagem nova?", "Mensagem pronta", 0),
             ("Mensagem nova?", "Duplicada: ignorar", 1),
@@ -1931,7 +1990,8 @@ testes5 = {
     ),
 }
 
-for fname, wf in [("agente-terra-firme-v1.json", main),
+for fname, wf in [("porteiro-whatsapp.json", porteiro),
+                  ("agente-terra-firme-v1.json", main),
                   ("tool-buscar-imoveis.json", tool),
                   ("tool-ver-imovel.json", ver),
                   ("testes-buscar-imoveis.json", tooltest),

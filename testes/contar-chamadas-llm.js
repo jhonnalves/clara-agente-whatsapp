@@ -10,7 +10,7 @@ db.all(`select e.id, e.status, e.mode, w.name as wf, d.data from execution_entit
   if (err) { console.log('erro lendo execuções:', err.message); return; }
   let total = 0;
   for (const r of rows) {
-    if (r.wf !== 'Agente Terra Firme - v1' || r.mode !== 'webhook') continue;
+    if (r.wf !== 'Agente Terra Firme - v1') continue;   // chamado pelo porteiro (ou pelo chat)
     const rd = parse(r.data).resultData.runData || {};
     const princ = (rd['Modelo principal (OpenRouter)'] || []);
     const res = (rd['Modelo reserva (OpenRouter)'] || []);
