@@ -5,7 +5,8 @@
 
 ## Próximo passo
 
-1. **Fase 7: ligar no WhatsApp** (seção abaixo). Próxima: **etapa 3** (envio), com OK.
+1. **Fase 7: ligar no WhatsApp** (seção abaixo). Próxima: **etapa 3** (envio pela fila), com OK. O plano está
+   decidido ("Etapa 3: plano", abaixo); a etapa ainda **não começou**.
 2. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
@@ -16,7 +17,7 @@
 |---|---|---|
 | 1 | `EVOLUTION_API_KEY` nova e URL da credencial da Evolution | ✅ 19/12 |
 | 2 | Proteções: porteiro, senha no webhook, instância, idade, gravação na Evolution | ✅ 20/12 |
-| 3 | Envio, com 2ª conferência da lista de números antes de enviar | ⬜ |
+| 3 | Envio pela fila, com 2ª conferência da lista e a chave `ENVIO_LIGADO` | ⬜ plano decidido (20/12), não começada |
 | 4 | Publicar o principal e depois o porteiro; apontar o webhook para a 5678 com a senha | ⬜ |
 | 5 | QR Code, com o envio desligado | ⬜ |
 | 6 | Teste real pelo número pessoal, modelos grátis | ⬜ |
@@ -41,9 +42,47 @@
     `DATABASE_SAVE_DATA_HISTORIC=false` (o histórico do celular não é gravado ao ler o QR Code, etapa 5);
   - `NEW_MESSAGE` continua **ligada**: é dela que sai o reenvio quando o cliente vê "Aguardando mensagem";
   - Evolution igual a antes (instância desconectada, mesmo webhook, mesmas contagens de mensagens, contatos e conversas).
-- **Script novo (fora do repo):** qualquer falha (comando, `$(...)`, variável vazia, conferência, sinal) restaura o backup
+- **Script `scripts/aplicar-etapa2.sh`** (no repo desde 20/12, sem segredos: lê tudo do `.env`): qualquer falha (comando, `$(...)`, variável vazia, conferência, sinal) restaura o backup
   **uma vez** e para. Ensaiado em cópias sem rede: 6 falhas forçadas, cada uma parou no ponto exato; a aplicação
   sem erro foi até o fim. Testes depois: offline, integrado (porteiro 15/15, S0–S12) e 0 chamadas ao modelo.
+
+## Etapa 3: plano (decidido em 20/12, ainda não começada)
+
+**O que muda:** hoje a resposta da Clara e os avisos só são gravados no banco; nada sai. Na etapa 3 entra o envio
+pela Evolution, das respostas e dos avisos para o admin. Continua tudo parado na prática: a instância está
+desconectada (QR Code só na etapa 5) e os workflows despublicados (até a etapa 4). Os testes usam uma **Evolution
+falsa** dentro do n8n descartável, que só anota para quem teria enviado e o quê.
+
+**Decisão do usuário (20/12): o envio vai por uma FILA**, não direto na resposta. As respostas e os avisos entram numa
+fila no banco, e um passo separado confere cada item e só então envia. Assim toda saída passa pelo mesmo ponto de
+conferência, e o que não passa fica registrado com o motivo.
+
+**Riscos (o número conectado será o da empresa, que recebe leads reais):**
+1. responder um cliente real (o pior);
+2. enviar para o número errado (com ou sem o 9, com ou sem o 55);
+3. disparar de uma vez os avisos antigos guardados como "simulado" (os de teste inclusive);
+4. loop: a Clara respondendo a si mesma ou às mensagens que a equipe manda pelo celular da empresa;
+5. atrapalhar o atendimento humano (ver a pendência das mensagens lidas, abaixo).
+
+**Camadas de proteção (independentes: cada uma sozinha já impede o envio indevido):**
+1. **Porteiro** (etapa 2, pronto): senha, instância certa, menos de 10 min, não enviada por nós (`fromMe`) e número
+   da lista (hoje só o número pessoal do usuário).
+2. **2ª conferência na hora do envio:** o destino é conferido de novo contra `ALLOWED_NUMBERS`, lido do `.env` naquele
+   momento, sem confiar no porteiro, com o número na forma canônica (com e sem o 9 tratados igual). Fora da lista:
+   **não sai** e fica registrado. Avisos só podem ir para `ADMIN_NUMBER`.
+3. **Chave geral `ENVIO_LIGADO`, começando em `false`:** desligada, nada sai, mesmo com tudo publicado. O QR Code
+   (etapa 5) é lido com ela desligada; ela só é ligada com OK do usuário, na hora do teste da etapa 6.
+4. **Avisos antigos nunca saem:** nada criado antes da etapa 3 (nem os avisos de leads de teste) entra na fila; só o
+   que for criado depois dela.
+5. **Testes que provam cada camada** (0 chamadas ao modelo, 0 mensagens reais): fora da lista não envia; com e sem o 9
+   é o mesmo número; mensagem da equipe ou da própria Clara não gera resposta; chave desligada não envia nada; avisos
+   antigos ficam parados.
+
+**Pendência antes do QR Code: mensagens marcadas como lidas.** Conferir se a Evolution está configurada para marcar as
+mensagens recebidas como lidas (`readMessages` da instância; ver também `readStatus` e `alwaysOnline`). Ligada, as
+conversas dos clientes apareceriam como lidas no celular da empresa, e a equipe poderia deixar de ver alguém.
+**Preferência do usuário: deixar desligado.** Conferir na etapa 3 e, se estiver ligado, trazer para o usuário antes de
+mudar.
 
 ## Rotação de segredos (concluída em 19/12)
 
