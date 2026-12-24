@@ -20,7 +20,7 @@ fica nas mãos do modelo.
 
 ## Exemplo de conversa
 
-Adaptado dos retestes, com o catálogo de teste (por isso o imóvel se chama `FAKE-0001`):
+Adaptado de um reteste anterior à fase 6, quando o agente ainda usava o catálogo de teste (por isso o imóvel se chama `FAKE-0001`). Hoje a Clara consulta o catálogo real do site:
 
 > **Cliente:** Oi! Quero comprar uma casa em Bragança.
 >
@@ -87,7 +87,7 @@ Detalhes e o porquê de cada escolha: [`ARQUITETURA.md`](ARQUITETURA.md) e
 ## Decisões técnicas
 
 ### "O prompt orienta, o código garante"
-O prompt (`prompts/sistema-v9.md`, 9ª versão) explica cada regra **com o porquê**, para o modelo
+O prompt (`prompts/sistema-v9.1.md`, versão 9.1) explica cada regra **com o porquê**, para o modelo
 generalizar bem. Mas tudo o que não pode falhar é **garantido em código**, depois da resposta do
 modelo. Cada garantia deixa uma marca no log quando age, e assim dá para medir quando o modelo errou.
 
@@ -137,14 +137,16 @@ site, com contrato versionado (`versao: 1`) e cache de 5 min.
 
 ## Testes e resultados medidos
 
-**306 conferências offline**, que rodam o código **exato** dos nós (lido dos JSONs gerados), sem n8n e
+**452 conferências offline**, que rodam o código **exato** dos nós (lido dos JSONs gerados), sem n8n e
 sem chamar o modelo:
 
 | Suíte | Conferências |
 |---|---|
-| `testes/fase5.test.js` (lead, humano, avisos, garantias, campos das ferramentas) | 187 |
-| `testes/prompt.test.js` | 49 |
-| `testes/tool-buscar-imoveis.test.js` | 42 |
+| `testes/fase5.test.js` (lead, humano, avisos, garantias, campos das ferramentas) | 191 |
+| `testes/tool-buscar-imoveis.test.js` | 98 |
+| `testes/prompt.test.js` | 57 |
+| `testes/catalogo.test.js` (catálogo real do site) | 54 |
+| `testes/porteiro.test.js` (filtro de segurança da entrada do WhatsApp) | 24 |
 | `testes/formatar-whatsapp.test.js` | 15 |
 | `testes/modelos.test.js` | 13 |
 
@@ -199,8 +201,8 @@ real com o WhatsApp (Evolution API) é a fase 7.
 | 3. Portão de segurança, sem IA | ✅ |
 | 4. Cérebro (agente, ferramentas, memória) | ✅ |
 | 5. Qualificação do lead e passagem para humano | ✅ |
-| 6. Imóveis reais (API do site) | 🟨 API publicada; falta trocar o catálogo de teste no agente |
-| 7. Ligar no WhatsApp | ⬜ rotação de segredos, webhook real e escolha de modelo pago (os grátis oscilam em latência e limite) |
+| 6. Imóveis reais (API do site) | ✅ catálogo real do site nas ferramentas (14/12) |
+| 7. Ligar no WhatsApp | 🟨 em andamento: segredos rotacionados e proteções da entrada prontas; falta envio, webhook real, teste com número real e escolha do modelo pago (os grátis oscilam em latência e limite) |
 | 8. Portfólio | ⬜ vídeo de demonstração |
 
 Acompanhamento detalhado em [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -230,7 +232,7 @@ ARQUITETURA.md            arquitetura e decisões (com o porquê)
 docker/docker-compose.yml n8n + Postgres do agente
 n8n/gerar_workflows.py    gera todos os workflows (edite aqui, não no n8n)
 n8n/workflows/            JSONs gerados (sem credenciais: só referências por id)
-prompts/sistema-v1..v9.md evolução do prompt (em uso: v9)
+prompts/sistema-v1..v9.1.md evolução do prompt (em uso: v9.1)
 sql/                      schema do banco do agente
 testes/                   testes offline e integrados
 docs/                     como funciona, roadmap, retomada
