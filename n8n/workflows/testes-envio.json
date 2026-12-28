@@ -1,0 +1,232 @@
+{
+  "id": "TFtestesEnvio",
+  "name": "TF | testes envio",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "54da7442-effc-5fe8-901d-e8d8ff2267f1",
+      "name": "Rodar testes",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "9d689c86-0411-540f-83e6-609a4c652161",
+      "name": "Casos de envio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Casos do envio pela fila (fase 7, etapa 3). Cada caso vira um item na fila e passa pelo\n// \"TF | enviar da fila\" de verdade. Os números vêm do ambiente do n8n DESCARTÁVEL (falsos).\n// \"espera\": 'enviar' (sai, se ENVIO_LIGADO=true), 'erro' (a Evolution falsa responde 500)\n// ou o motivo do bloqueio.\nconst dig = s => String(s ?? '').replace(/\\D/g, '');\nconst can = n => /^55\\d{2}[6-9]\\d{7}$/.test(n) ? n.slice(0, 4) + '9' + n.slice(4) : n;\nconst admin = can(dig($env.ADMIN_NUMBER));\nconst lead = String($env.ALLOWED_NUMBERS || '').split(',').map(dig).filter(Boolean).map(can).find(n => n !== admin);\nif (!admin || !lead) throw new Error('preciso de ADMIN_NUMBER e de outro número em ALLOWED_NUMBERS');\nconst semNove = n => n.slice(0, 4) + n.slice(5);\nconst run = 'ENV' + Date.now();\nconst c = (caso, descricao, origem, destino, texto, idade_min, espera) =>\n  ({ json: { caso, descricao, origem, destino, texto: texto ?? `[${run}-${caso}] teste de envio`, idade_min, espera } });\nreturn [\n  c('E1', 'resposta para número da lista (com o 9)', 'resposta', lead, null, 0, 'enviar'),\n  c('E2', 'resposta para o mesmo número SEM o 9 (sai com o 9)', 'resposta', semNove(lead), null, 0, 'enviar'),\n  c('E3', 'resposta para número fora da lista', 'resposta', '5511960000003', null, 0, 'fora_da_lista'),\n  c('E4', 'resposta vazia (só espaços e quebras de linha)', 'resposta', lead, '  \\n ', 0, 'texto_vazio'),\n  c('E5', 'aviso para o admin', 'aviso', admin, null, 0, 'enviar'),\n  c('E6', 'aviso para número da lista que NÃO é o admin', 'aviso', lead, null, 0, 'aviso_so_vai_para_o_admin'),\n  c('E7', 'item criado há 2 horas (antigo)', 'resposta', lead, null, 120, 'antigo'),\n  c('E8', 'destino do chat de teste', 'resposta', 'teste-abc', null, 0, 'destino_invalido'),\n  c('E9', 'destino de grupo', 'resposta', '120363000000000001', null, 0, 'destino_invalido'),\n  c('E11', 'a Evolution responde erro 500 (fica \"erro\", sem nova tentativa)', 'resposta', lead,\n    `[${run}-E11] [FALHA500] teste de envio`, 0, 'erro'),\n];\n"
+      }
+    },
+    {
+      "id": "4eea5c18-d4bf-5c11-90e1-12fd11e38b3e",
+      "name": "Pôr na fila (teste)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO fila_envio (origem, destino, texto, criado_em)\nVALUES ($1, $2, $3, now() - make_interval(mins => $4::int))\nRETURNING id AS fila_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.origem, $json.destino, $json.texto, $json.idade_min ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      }
+    },
+    {
+      "id": "13cdfc29-d11e-5334-8a27-d6cdc6ed7af6",
+      "name": "Enviar da fila",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFenviarDaFila",
+          "mode": "id",
+          "cachedResultName": "TF | enviar da fila"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f52c3d2e-dd30-56d4-b4c2-bc910faf5216",
+      "name": "Repetir o E1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// E10: chama o envio de novo com o id do E1, que já foi processado. Não pode sair de novo.\nreturn [{ json: { fila_id: $('Pôr na fila (teste)').first().json.fila_id } }];\n"
+      }
+    },
+    {
+      "id": "756bfdf3-7a9e-500e-8def-72cc63f976cc",
+      "name": "Enviar de novo (E10)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFenviarDaFila",
+          "mode": "id",
+          "cachedResultName": "TF | enviar da fila"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f46a620f-6267-5be3-ad7d-8bb6bdebb7ad",
+      "name": "Conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Com ENVIO_LIGADO=true: \"enviar\" tem de virar enviado. Desligado: tudo bloqueado com envio_desligado.\n// O que de fato chegou à Evolution falsa é conferido pelo script (testes/rodar-testes-envio.sh).\nconst ligado = String($env.ENVIO_LIGADO ?? '').trim().toLowerCase() === 'true';\nconst casos = $('Casos de envio').all().map(x => x.json);\nconst res = $('Enviar da fila').all().map(x => x.json);\nconst linhas = casos.map((c, i) => {\n  const r = res[i] ?? {};\n  const motivo = String(r.motivo ?? '');\n  let ok;\n  if (!ligado) ok = r.status === 'bloqueado' && motivo.split(',').includes('envio_desligado') &&\n    (['enviar', 'erro'].includes(c.espera) || motivo.split(',').includes(c.espera));\n  else if (c.espera === 'enviar') ok = r.status === 'enviado' && !motivo;\n  else if (c.espera === 'erro') ok = r.status === 'erro' && motivo.includes('HTTP 500');\n  else ok = r.status === 'bloqueado' && motivo.split(',').includes(c.espera);\n  return { caso: c.caso, descricao: c.descricao, status: r.status, motivo, resultado: ok ? 'PASSOU' : 'FALHOU' };\n});\nconst r10 = $('Enviar de novo (E10)').first().json;\nlinhas.push({ caso: 'E10', descricao: 'o E1 chamado de novo (já processado): não sai de novo',\n  status: r10.status, motivo: r10.motivo ?? '',\n  resultado: r10.status === 'nada' && !r10.avisos_atualizados ? 'PASSOU' : 'FALHOU' });\nreturn linhas.map(json => ({ json }));\n"
+      }
+    },
+    {
+      "id": "4ad79a11-72cd-5236-98d7-2ccdb52205f3",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 200,
+        "content": "## Testes do envio (E1–E11)\nPõe itens na fila e chama o *TF | enviar da fila* de verdade. **Só no n8n descartável** (testes/rodar-testes-envio.sh), onde a Evolution é falsa e os números são inventados. Não rode no n8n real."
+      }
+    }
+  ],
+  "connections": {
+    "Rodar testes": {
+      "main": [
+        [
+          {
+            "node": "Casos de envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Casos de envio": {
+      "main": [
+        [
+          {
+            "node": "Pôr na fila (teste)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pôr na fila (teste)": {
+      "main": [
+        [
+          {
+            "node": "Enviar da fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar da fila": {
+      "main": [
+        [
+          {
+            "node": "Repetir o E1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repetir o E1": {
+      "main": [
+        [
+          {
+            "node": "Enviar de novo (E10)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar de novo (E10)": {
+      "main": [
+        [
+          {
+            "node": "Conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

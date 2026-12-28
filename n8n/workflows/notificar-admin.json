@@ -73,12 +73,12 @@
       ],
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// MONTAR AVISO: texto pronto para o seu WhatsApp + chave que impede aviso repetido.\n// Lê o lead do banco (dados sempre atuais), em vez de confiar no que veio na chamada.\n// ---- comum (gerado por n8n/gerar_workflows.py: o mesmo bloco em vários nós) ----\nconst ROTULO = {\n  finalidade: { compra: 'compra', aluguel: 'aluguel', temporada: 'temporada' },\n  tipo: { casa: 'casa', apartamento: 'apartamento', casa_praia: 'casa de praia', lote_loteamento: 'lote',\n          ponto_comercial: 'ponto comercial', sitio: 'sítio' },\n  pagamento: { a_vista: 'à vista', financiamento: 'financiamento bancário', mcmv: 'Minha Casa Minha Vida',\n               consorcio: 'consórcio', nao_sabe: 'ainda não sabe' },\n  prazo: { imediato: 'imediato', ate_3_meses: 'até 3 meses', '3_a_6_meses': 'de 3 a 6 meses',\n           mais_6_meses: 'mais de 6 meses', sem_prazo: 'sem pressa' },\n  motivo: { pedido_atendente: 'pediu atendente', visita: 'visita', negociacao: 'negociação',\n            fora_escopo: 'fora do escopo do bot', insatisfacao: 'insatisfação',\n            erro_catalogo: 'erro no catálogo', manual: 'pausa manual (#bot off)' },\n};\nfunction dinheiro(v) {\n  const n = Math.round(Number(v));\n  if (n >= 1000000 && n % 100000 === 0) { const m = n / 1000000; return `R$ ${String(m).replace('.', ',')} ${m < 2 ? 'milhão' : 'milhões'}`; }\n  if (n >= 1000 && n % 1000 === 0) return `R$ ${n / 1000} mil`;\n  return 'R$ ' + String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.');\n}\nfunction faixaValor(min, max) {\n  const a = Number(min) > 0 ? dinheiro(min) : null;\n  const b = Number(max) > 0 ? dinheiro(max) : null;\n  if (a && b) return `entre ${a} e ${b}`;\n  if (b) return `até ${b}`;\n  if (a) return `a partir de ${a}`;\n  return null;\n}\nfunction dataHora(d) {   // \"01/12 às 21:30\", no fuso de Belém\n  if (!d) return '';\n  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit',\n    hour: '2-digit', minute: '2-digit' }).format(new Date(d)).replace(', ', ' às ');\n}\nfunction limpo(s, max) {   // uma linha só, sem quebras: texto do lead nunca \"vira\" instrução nova\n  return String(s ?? '').replace(/\\s+/g, ' ').trim().slice(0, max);\n}\nfunction resumoPerfil(l) {\n  if (!l) return 'nada salvo ainda';\n  const p = [];\n  if (l.finalidade) p.push(ROTULO.finalidade[l.finalidade] || l.finalidade);\n  if (l.tipo_imovel) p.push(ROTULO.tipo[l.tipo_imovel] || l.tipo_imovel);\n  if (l.regiao) p.push(limpo(l.regiao, 60));\n  const f = faixaValor(l.valor_min, l.valor_max);\n  if (f) p.push(f);\n  if (l.financiamento) p.push('pagamento: ' + (ROTULO.pagamento[l.financiamento] || l.financiamento));\n  if (l.prazo) p.push('prazo: ' + (ROTULO.prazo[l.prazo] || l.prazo));\n  const interesse = (l.imoveis_interesse || []).filter(Boolean);\n  if (interesse.length) p.push('interesse: ' + interesse.join(', '));\n  if (l.quer_alerta === true) p.push('pediu para ser avisado de novidades');\n  return p.length ? p.join('; ') : 'nada salvo ainda';\n}\n// Número digitado num comando -> forma canônica (55 + DDD + 9 + número).\nfunction canonico(d) {\n  d = String(d ?? '').replace(/\\D/g, '');\n  if (d.length === 10 || d.length === 11) d = '55' + d;\n  return /^55\\d{2}[6-9]\\d{7}$/.test(d) ? d.slice(0, 4) + '9' + d.slice(4) : d;\n}\n// ---- fim do bloco comum ----\n\nconst L = $json;\nconst p = $('Chamado por outro workflow').first().json;\nconst tipo = String(p.tipo ?? '');\nconst tel = String(L.telefone);\nconst cab = `📱 ${tel}${L.nome ? ' (' + limpo(L.nome, 40) + ')' : ''}`;\nconst link = /^\\d{10,15}$/.test(tel) ? `https://wa.me/${tel}` : null;   // chat de teste não tem link\nconst perfil = 'Perfil: ' + resumoPerfil(L);\nconst motivo = ROTULO.motivo[L.humano_motivo] || L.humano_motivo || 'sem motivo';\nconst iso = d => (d ? new Date(d).toISOString() : 'sem-data');\nlet linhas, chave;\nswitch (tipo) {\n  case 'lead_qualificado':\n    linhas = ['🟢 *Lead qualificado*', cab, perfil, link];\n    chave = `qualificado:${tel}`;                                   // uma vez por lead\n    break;\n  case 'quer_alerta':\n    linhas = ['🔔 *Quer ser avisado quando surgir imóvel*', cab, perfil, link];\n    chave = `alerta:${tel}`;\n    break;\n  case 'pedido_humano':\n    linhas = ['🙋 *Pedido de atendimento humano*', cab, `Motivo: ${motivo}`,\n      `Resumo: ${limpo(p.resumo, 500) || '(sem resumo)'}`, perfil,\n      `Bot pausado até ${dataHora(L.humano_ate)}. Para devolver: #bot on ${tel}`, link];\n    chave = `humano:${tel}:${iso(L.humano_desde)}`;                 // uma vez por pausa\n    break;\n  case 'handoff_expirou':\n    linhas = ['⏰ *Bot voltou a atender*', cab,\n      `A pausa (${motivo}, desde ${dataHora(L.humano_desde)}) venceu sem ninguém devolver, e o lead mandou mensagem nova. O bot voltou a responder este número.`,\n      link];\n    chave = `expirou:${tel}:${iso(L.humano_desde)}`;\n    break;\n  default:\n    throw new Error(`tipo de aviso desconhecido: \"${tipo}\"`);\n}\nreturn { json: { telefone: tel, tipo, texto: linhas.filter(Boolean).join('\\n'), chave_unica: chave } };\n"
+        "jsCode": "// MONTAR AVISO: texto pronto para o seu WhatsApp + chave que impede aviso repetido.\n// Lê o lead do banco (dados sempre atuais), em vez de confiar no que veio na chamada.\n// ---- comum (gerado por n8n/gerar_workflows.py: o mesmo bloco em vários nós) ----\nconst ROTULO = {\n  finalidade: { compra: 'compra', aluguel: 'aluguel', temporada: 'temporada' },\n  tipo: { casa: 'casa', apartamento: 'apartamento', casa_praia: 'casa de praia', lote_loteamento: 'lote',\n          ponto_comercial: 'ponto comercial', sitio: 'sítio' },\n  pagamento: { a_vista: 'à vista', financiamento: 'financiamento bancário', mcmv: 'Minha Casa Minha Vida',\n               consorcio: 'consórcio', nao_sabe: 'ainda não sabe' },\n  prazo: { imediato: 'imediato', ate_3_meses: 'até 3 meses', '3_a_6_meses': 'de 3 a 6 meses',\n           mais_6_meses: 'mais de 6 meses', sem_prazo: 'sem pressa' },\n  motivo: { pedido_atendente: 'pediu atendente', visita: 'visita', negociacao: 'negociação',\n            fora_escopo: 'fora do escopo do bot', insatisfacao: 'insatisfação',\n            erro_catalogo: 'erro no catálogo', manual: 'pausa manual (#bot off)' },\n};\nfunction dinheiro(v) {\n  const n = Math.round(Number(v));\n  if (n >= 1000000 && n % 100000 === 0) { const m = n / 1000000; return `R$ ${String(m).replace('.', ',')} ${m < 2 ? 'milhão' : 'milhões'}`; }\n  if (n >= 1000 && n % 1000 === 0) return `R$ ${n / 1000} mil`;\n  return 'R$ ' + String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.');\n}\nfunction faixaValor(min, max) {\n  const a = Number(min) > 0 ? dinheiro(min) : null;\n  const b = Number(max) > 0 ? dinheiro(max) : null;\n  if (a && b) return `entre ${a} e ${b}`;\n  if (b) return `até ${b}`;\n  if (a) return `a partir de ${a}`;\n  return null;\n}\nfunction dataHora(d) {   // \"01/12 às 21:30\", no fuso de Belém\n  if (!d) return '';\n  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit',\n    hour: '2-digit', minute: '2-digit' }).format(new Date(d)).replace(', ', ' às ');\n}\nfunction limpo(s, max) {   // uma linha só, sem quebras: texto do lead nunca \"vira\" instrução nova\n  return String(s ?? '').replace(/\\s+/g, ' ').trim().slice(0, max);\n}\nfunction resumoPerfil(l) {\n  if (!l) return 'nada salvo ainda';\n  const p = [];\n  if (l.finalidade) p.push(ROTULO.finalidade[l.finalidade] || l.finalidade);\n  if (l.tipo_imovel) p.push(ROTULO.tipo[l.tipo_imovel] || l.tipo_imovel);\n  if (l.regiao) p.push(limpo(l.regiao, 60));\n  const f = faixaValor(l.valor_min, l.valor_max);\n  if (f) p.push(f);\n  if (l.financiamento) p.push('pagamento: ' + (ROTULO.pagamento[l.financiamento] || l.financiamento));\n  if (l.prazo) p.push('prazo: ' + (ROTULO.prazo[l.prazo] || l.prazo));\n  const interesse = (l.imoveis_interesse || []).filter(Boolean);\n  if (interesse.length) p.push('interesse: ' + interesse.join(', '));\n  if (l.quer_alerta === true) p.push('pediu para ser avisado de novidades');\n  return p.length ? p.join('; ') : 'nada salvo ainda';\n}\n// Número digitado num comando -> forma canônica (55 + DDD + 9 + número).\nfunction canonico(d) {\n  d = String(d ?? '').replace(/\\D/g, '');\n  if (d.length === 10 || d.length === 11) d = '55' + d;\n  return /^55\\d{2}[6-9]\\d{7}$/.test(d) ? d.slice(0, 4) + '9' + d.slice(4) : d;\n}\n// ---- fim do bloco comum ----\n\nconst L = $json;\nconst p = $('Chamado por outro workflow').first().json;\nconst tipo = String(p.tipo ?? '');\nconst tel = String(L.telefone);\nconst cab = `📱 ${tel}${L.nome ? ' (' + limpo(L.nome, 40) + ')' : ''}`;\nconst link = /^\\d{10,15}$/.test(tel) ? `https://wa.me/${tel}` : null;   // chat de teste não tem link\nconst perfil = 'Perfil: ' + resumoPerfil(L);\nconst motivo = ROTULO.motivo[L.humano_motivo] || L.humano_motivo || 'sem motivo';\nconst iso = d => (d ? new Date(d).toISOString() : 'sem-data');\nlet linhas, chave;\nswitch (tipo) {\n  case 'lead_qualificado':\n    linhas = ['🟢 *Lead qualificado*', cab, perfil, link];\n    chave = `qualificado:${tel}`;                                   // uma vez por lead\n    break;\n  case 'quer_alerta':\n    linhas = ['🔔 *Quer ser avisado quando surgir imóvel*', cab, perfil, link];\n    chave = `alerta:${tel}`;\n    break;\n  case 'pedido_humano':\n    linhas = ['🙋 *Pedido de atendimento humano*', cab, `Motivo: ${motivo}`,\n      `Resumo: ${limpo(p.resumo, 500) || '(sem resumo)'}`, perfil,\n      `Bot pausado até ${dataHora(L.humano_ate)}. Para devolver: #bot on ${tel}`, link];\n    chave = `humano:${tel}:${iso(L.humano_desde)}`;                 // uma vez por pausa\n    break;\n  case 'handoff_expirou':\n    linhas = ['⏰ *Bot voltou a atender*', cab,\n      `A pausa (${motivo}, desde ${dataHora(L.humano_desde)}) venceu sem ninguém devolver, e o lead mandou mensagem nova. O bot voltou a responder este número.`,\n      link];\n    chave = `expirou:${tel}:${iso(L.humano_desde)}`;\n    break;\n  default:\n    throw new Error(`tipo de aviso desconhecido: \"${tipo}\"`);\n}\n// destino: o ADMIN_NUMBER na forma canônica. Aviso só vai para ele (a 2ª conferência confere de novo).\nreturn { json: { telefone: tel, tipo, texto: linhas.filter(Boolean).join('\\n'), chave_unica: chave,\n  destino: canonico($env.ADMIN_NUMBER) } };\n"
       }
     },
     {
-      "id": "1570b12e-6780-5f00-ba46-05a0b20200e5",
-      "name": "Gravar aviso (simulado)",
+      "id": "bd3e4e00-661a-5734-a6fd-946ed56c3175",
+      "name": "Gravar aviso",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
@@ -87,9 +87,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH ins AS (\n  INSERT INTO avisos (telefone_lead, tipo, texto, chave_unica, status)\n  VALUES ($1, $2, $3, $4, 'simulado')\n  ON CONFLICT (chave_unica) DO NOTHING\n  RETURNING id\n)\nSELECT $4::text AS chave_unica, (SELECT id FROM ins) AS aviso_id, EXISTS (SELECT 1 FROM ins) AS gravado;",
+        "query": "WITH ins AS (\n  INSERT INTO avisos (telefone_lead, tipo, texto, chave_unica, status)\n  VALUES ($1, $2, $3, $4,\n          CASE WHEN $1 ~ '^[0-9]{10,15}$' AND $5 ~ '^[0-9]{10,15}$' THEN 'pendente' ELSE 'simulado' END)\n  ON CONFLICT (chave_unica) DO NOTHING\n  RETURNING id, status, texto\n), fila AS (\n  INSERT INTO fila_envio (origem, destino, texto, aviso_id)\n  SELECT 'aviso', $5, texto, id FROM ins WHERE status = 'pendente'\n  RETURNING id\n)\nSELECT $4::text AS chave_unica, (SELECT id FROM ins) AS aviso_id, EXISTS (SELECT 1 FROM ins) AS gravado,\n       (SELECT id FROM fila) AS fila_id;",
         "options": {
-          "queryReplacement": "={{ [ $json.telefone, $json.tipo, $json.texto, $json.chave_unica ] }}",
+          "queryReplacement": "={{ [ $json.telefone, $json.tipo, $json.texto, $json.chave_unica, $json.destino ] }}",
           "queryBatching": "independently"
         }
       },
@@ -101,6 +101,38 @@
       }
     },
     {
+      "id": "13cdfc29-d11e-5334-8a27-d6cdc6ed7af6",
+      "name": "Enviar da fila",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFenviarDaFila",
+          "mode": "id",
+          "cachedResultName": "TF | enviar da fila"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "4ad79a11-72cd-5236-98d7-2ccdb52205f3",
       "name": "Nota",
       "type": "n8n-nodes-base.stickyNote",
@@ -110,9 +142,9 @@
         -260
       ],
       "parameters": {
-        "width": 760,
-        "height": 200,
-        "content": "## Avisos para o admin\n**Fase 5:** o aviso só é **registrado** na tabela `avisos` (status `simulado`). Não existe nó de envio aqui: nada sai para o WhatsApp.\n**Fase 7:** entra um nó de envio (Evolution) **depois** de *Gravar aviso*, só quando `gravado = true`, que marca o aviso como `enviado`.\n`chave_unica` impede aviso repetido do mesmo evento."
+        "width": 900,
+        "height": 220,
+        "content": "## Avisos para o admin\n*Gravar aviso* registra na tabela `avisos`. Aviso NOVO de lead do WhatsApp entra também na `fila_envio` (status `pendente`), para o `ADMIN_NUMBER`; lead do chat de teste fica `simulado`.\n*Enviar da fila* confere de novo e só então envia (ou bloqueia, com o motivo). Avisos antigos nunca entram na fila.\n`chave_unica` impede aviso repetido do mesmo evento."
       }
     }
   ],
@@ -143,7 +175,18 @@
       "main": [
         [
           {
-            "node": "Gravar aviso (simulado)",
+            "node": "Gravar aviso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gravar aviso": {
+      "main": [
+        [
+          {
+            "node": "Enviar da fila",
             "type": "main",
             "index": 0
           }

@@ -1,12 +1,13 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 20/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12), `N8N_ENCRYPTION_KEY` (19/12) e `EVOLUTION_API_KEY` (19/12). **Fase 7 em andamento:** etapas 1 e 2 feitas (a 2, porteiro, aplicada no n8n real e na Evolution em 20/12). Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
+> Última atualização: 28/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12), `N8N_ENCRYPTION_KEY` (19/12) e `EVOLUTION_API_KEY` (19/12). **Fase 7 em andamento:** etapas 1 e 2 feitas (a 2, porteiro, aplicada no n8n real e na Evolution em 20/12); **etapa 3 (envio pela fila) construída e testada em 28/12, ainda NÃO aplicada** no n8n nem no banco real. Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
 
 ## Próximo passo
 
-1. **Fase 7: ligar no WhatsApp** (seção abaixo). Próxima: **etapa 3** (envio pela fila), com OK. O plano está
-   decidido ("Etapa 3: plano", abaixo); a etapa ainda **não começou**.
+1. **Fase 7: ligar no WhatsApp** (seção abaixo). A **etapa 3** (envio pela fila) está pronta no repo e testada no
+   descartável ("Etapa 3: como ficou", abaixo). Próximo: **aplicar a etapa 3 junto com a etapa 4**, com OK (lista do
+   que aplicar abaixo).
 2. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
@@ -17,7 +18,7 @@
 |---|---|---|
 | 1 | `EVOLUTION_API_KEY` nova e URL da credencial da Evolution | ✅ 19/12 |
 | 2 | Proteções: porteiro, senha no webhook, instância, idade, gravação na Evolution | ✅ 20/12 |
-| 3 | Envio pela fila, com 2ª conferência da lista e a chave `ENVIO_LIGADO` | ⬜ plano decidido (20/12), não começada |
+| 3 | Envio pela fila, com 2ª conferência da lista e a chave `ENVIO_LIGADO` | ✅ 28/12 no repo e no descartável; **não aplicada** no real |
 | 4 | Publicar o principal e depois o porteiro; apontar o webhook para a 5678 com a senha | ⬜ |
 | 5 | QR Code, com o envio desligado | ⬜ |
 | 6 | Teste real pelo número pessoal, modelos grátis | ⬜ |
@@ -46,7 +47,84 @@
   **uma vez** e para. Ensaiado em cópias sem rede: 6 falhas forçadas, cada uma parou no ponto exato; a aplicação
   sem erro foi até o fim. Testes depois: offline, integrado (porteiro 15/15, S0–S12) e 0 chamadas ao modelo.
 
-## Etapa 3: plano (decidido em 20/12, ainda não começada)
+## Etapa 3: como ficou (28/12, testada no descartável, NÃO aplicada)
+
+**Mensagens marcadas como lidas (pendência do plano): está DESLIGADO.** Lido direto no banco da Evolution em 28/12, sem
+mudar nada: na instância `principal`, `readMessages=false`, `readStatus=false`, `alwaysOnline=false`,
+`syncFullHistory=false` (fica na tabela `Setting` da Evolution, por instância; o `~/evolution/.env` não tem essas
+opções). Nada foi mudado. Também nenhum workflow chama a rota de "marcar como lida" (o teste confere que a Evolution
+falsa só recebeu `sendText`). Para observar na etapa 6: se responder pelo aparelho vinculado faz o celular da empresa
+mostrar a conversa como lida (comportamento do próprio WhatsApp, não dessa opção).
+
+**Como a fila funciona, em palavras simples:**
+- Antes, a resposta da Clara e os avisos só eram **gravados**. Agora, ao gravar, o mesmo comando também põe um
+  "envelope" na **fila** (tabela `fila_envio`): para quem vai, o texto, e se é resposta ou aviso.
+- Só entram na fila: respostas a números de WhatsApp (o chat de teste do n8n nunca entra), com texto de verdade
+  (o silêncio de quando um corretor está atendendo não entra) e avisos **novos** de leads do WhatsApp, sempre
+  endereçados ao `ADMIN_NUMBER`. Aviso de lead do chat de teste continua só `simulado`, como antes.
+- Logo depois, o workflow **"TF | enviar da fila"** pega aquele envelope (e só ele), marca "conferindo" (assim o
+  mesmo envelope nunca sai duas vezes) e faz a **2ª conferência**, lendo as regras do n8n naquela hora, sem confiar
+  no porteiro: número na lista (com e sem o 9 é o mesmo número), aviso só para o admin, texto não vazio, envelope
+  com menos de 5 min (`ENVIO_IDADE_MAX_MIN`), instância e URL da Evolution preenchidas e a chave
+  **`ENVIO_LIGADO=true`**.
+- Passou em tudo: **uma** chamada à Evolution (`/message/sendText`), sem nova tentativa automática (uma 2ª tentativa
+  poderia mandar a mensagem duas vezes). Não passou: **não sai**, e o envelope fica `bloqueado` com **todos** os
+  motivos (ex.: `fora_da_lista,envio_desligado`). Evolution respondeu erro: fica `erro`, com o código.
+- O aviso ganha o mesmo resultado na tabela `avisos` (`enviado`, `bloqueado` ou `erro`).
+- **Ninguém varre a fila.** Um envelope só é conferido no momento em que é criado. Por isso: os avisos de antes da
+  etapa 3 (inclusive os dos leads de teste) **nunca entram na fila** e nunca saem; um envelope bloqueado não sai
+  depois, mesmo que a chave seja ligada (ligar a chave não "despeja" nada acumulado); e um envelope que ficar parado
+  (n8n caiu no meio) fica parado, visível na tabela.
+- Só **um** nó do projeto fala com a Evolution: "Evolution: enviar texto", dentro do "TF | enviar da fila". A chave da
+  Evolution fica numa credencial nova, **"Evolution API (envio)"** (cabeçalho `apikey`), nunca no workflow.
+- Ordem real no pedido de atendente: o aviso ao admin entra na fila **antes** da resposta ao lead (a ferramenta
+  `pedir_humano` roda antes de a resposta ser registrada). Os dois saem em segundos.
+
+**No código:**
+- `sql/003_fila_envio.sql`: tabela `fila_envio` e o status `bloqueado` na tabela `avisos`. Não copia nada antigo.
+- `n8n/gerar_workflows.py`: "Registrar interação" grava e põe na fila no mesmo comando; principal termina em
+  Registrar → Enviar da fila → **Saída** (a Saída devolve o texto, então o chat de teste mostra a resposta como antes);
+  "notificar admin": "Gravar aviso" (antes "Gravar aviso (simulado)") → Enviar da fila; workflow novo
+  `TFenviarDaFila` ("TF | enviar da fila") e `TFtestesEnvio` (só para o descartável).
+- `.env.example`: `ENVIO_LIGADO=false` e `ENVIO_IDADE_MAX_MIN=` (vazio = 5).
+
+**Testes (28/12), 0 chamadas ao modelo e 0 mensagens reais:**
+- offline: `node testes/envio.test.js` 37/37 (regras da 2ª conferência, resposta da Evolution e ligação das peças);
+  os outros 7 arquivos offline continuam passando (o `fase5.test.js` ganhou o destino do aviso: 192/192).
+- `bash testes/rodar-testes-envio.sh` (novo): ambiente **100% descartável**, numa rede Docker **sem internet**:
+  Postgres novo (só `sql/*.sql`), n8n sem o `.env` real (números e chaves inventados) e uma **Evolution falsa**
+  (`testes/evolution-falsa.js`) que só anota para quem teria enviado e devolve o "eco" da mensagem como a real faz.
+  Duas rodadas, todas as checagens passando:
+  - `ENVIO_LIGADO=false`: E1–E11 todos bloqueados com `envio_desligado`; pelo webhook, 5 envelopes, todos bloqueados;
+    **nenhuma** chamada à Evolution falsa.
+  - `ENVIO_LIGADO=true`: 9 chamadas, só `sendText`, só para o lead e o admin da lista, chave e instância certas.
+    Fora da lista, aviso para quem não é admin, texto vazio, envelope de 2 h, destino de grupo ou do chat de
+    teste: bloqueados com o motivo. Sem o 9 sai com o 9. O mesmo envelope chamado de novo não sai. Erro 500
+    da Evolution fica `erro`, tentado uma vez só.
+  - nas duas: mensagem da equipe (`fromMe`) e os ecos da própria Clara não geraram nenhuma resposta; silêncio não
+    entrou na fila; avisos antigos (`simulado` e um `pendente` esquecido) e um envelope antigo ficaram parados;
+    o principal termina na Saída com o texto; nenhuma execução com erro; 0 chamadas ao OpenRouter.
+- `bash testes/rodar-testes-fase5.sh`: tudo passando, e agora **também com banco descartável** em rede sem internet
+  (antes usava o `agente_postgres` real). Novas checagens: tudo o que veio do WhatsApp ficou bloqueado
+  (`envio_desligado`) e nada do chat de teste entrou na fila.
+
+**Para aplicar (junto com a etapa 4, com OK; nada disso foi feito):**
+1. backup (como na etapa 2);
+2. `sql/003_fila_envio.sql` no `agente_postgres` **antes** de importar os workflows (sem a tabela, o "notificar
+   admin" publicado falharia até no chat de teste);
+3. `ENVIO_LIGADO=false` no `.env` (ausente já é desligado, mas fica explícito) e recriar o n8n;
+4. credencial "Evolution API (envio)" (`TFevolutionEnv01`, Header Auth `apikey` = `EVOLUTION_API_KEY` do `.env`);
+5. importar `enviar-da-fila`, `notificar-admin` e o principal; publicar `TFenviarDaFila` junto com as 5
+   sub-workflows (o principal e o porteiro continuam na ordem da etapa 4);
+6. testes depois: offline, `rodar-testes-fase5.sh`, `rodar-testes-envio.sh` e 0 chamadas ao modelo.
+- O `TFtestesEnvio` **não** vai para o n8n real (só existe no descartável).
+
+**Para observar na etapa 6 (com a chave ligada, só o número pessoal):** se a Evolution entrega certo mandando o número
+na forma com o 9 (ela costuma conferir as duas formas no WhatsApp); e o "lida" no celular da empresa (acima).
+
+<details><summary>Plano original da etapa 3 (decidido em 20/12)</summary>
+
+### Plano (20/12)
 
 **O que muda:** hoje a resposta da Clara e os avisos só são gravados no banco; nada sai. Na etapa 3 entra o envio
 pela Evolution, das respostas e dos avisos para o admin. Continua tudo parado na prática: a instância está
@@ -83,6 +161,8 @@ mensagens recebidas como lidas (`readMessages` da instância; ver também `readS
 conversas dos clientes apareceriam como lidas no celular da empresa, e a equipe poderia deixar de ver alguém.
 **Preferência do usuário: deixar desligado.** Conferir na etapa 3 e, se estiver ligado, trazer para o usuário antes de
 mudar.
+
+</details>
 
 ## Rotação de segredos (concluída em 19/12)
 
@@ -170,12 +250,14 @@ mudar.
 3. **Testes que não gastam IA:**
    - offline: `node testes/*.test.js` (prompt, formatador, ferramentas, catálogo, fase 5, modelos, porteiro),
      com o catálogo fixo `testes/fixtures/imoveis-v1.json`;
-   - tudo integrado, num n8n descartável: `bash testes/rodar-testes-fase5.sh`, no WSL. Ele roda
+   - envio pela fila (fase 7, etapa 3): `node testes/envio.test.js` e, no WSL, `bash testes/rodar-testes-envio.sh`
+     (tudo descartável, rede sem internet, Evolution falsa, números inventados, rodadas com a chave desligada e ligada);
+   - tudo integrado, num n8n descartável **e banco descartável** (desde 28/12): `bash testes/rodar-testes-fase5.sh`, no WSL. Ele roda
      T1–T10 (catálogo fixo, via servidor falso dentro do descartável), o catálogo fora do ar, S0–S12, o porteiro (senha, filtro e rastro), as ferramentas da fase 5 e os cenários pelo webhook, e confere 0 chamadas ao
      modelo.
    - A fumaça `testes/fumaca-fase4.sh` **gasta** requisições: rode só com OK do usuário.
 4. **Outras regras:**
-   - nada sai para o WhatsApp antes da fase 7;
+   - nada sai para o WhatsApp antes da etapa 6 da fase 7: `ENVIO_LIGADO` só vira `true` com OK do usuário;
    - não mexer no webhook da instância `principal`;
    - nada de LLM pago (limite de 50 requisições por dia nos modelos `:free`);
    - não exibir segredos do `.env`;

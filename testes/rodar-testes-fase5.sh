@@ -15,15 +15,25 @@
 # Nada vai para o WhatsApp: nenhum workflow tem nó de envio.
 # Catálogo SEM internet: o descartável sobe com CATALOGO_URL apontando para um servidor falso
 # (testes/servidor-catalogo-falso.js) que roda DENTRO dele e serve testes/fixtures/imoveis-v1.json.
-# Usa o banco agente_postgres de verdade, com um lead FALSO (5591900000099) e telefones "teste-f5-*".
-# Tudo o que o teste cria é apagado no fim.
+# Banco DESCARTÁVEL (desde a fase 7, etapa 3): um Postgres novo, criado só com sql/*.sql, numa rede Docker
+# INTERNA (sem internet) junto com o n8n descartável. O banco real (agente_postgres) não é tocado.
+# Envio: ENVIO_LIGADO=false e a Evolution apontada para 127.0.0.1:9 (onde nada escuta), com chave vazia.
+# Lead FALSO (5591900000099) e telefones "teste-f5-*". Tudo é removido no fim.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 S="$REPO/testes"
 T=agente_n8n_f5
 IMG=$(docker inspect agente_n8n --format '{{.Config.Image}}')
-NET=$(docker inspect agente_n8n --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')
-q() { docker exec agente_postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\""; }
+NET=tf_f5_teste; PG=tf_f5_pg; PGPW=$(openssl rand -hex 16)
+q() { docker exec $PG psql -U agente -d agente -tAc "$1"; }
+docker rm -f $PG >/dev/null 2>&1; docker network rm $NET >/dev/null 2>&1
+docker network create --internal $NET >/dev/null
+docker run -d --name $PG --network $NET -e POSTGRES_DB=agente -e POSTGRES_USER=agente -e POSTGRES_PASSWORD="$PGPW" \
+  -e TZ=America/Belem -v "$REPO/sql":/docker-entrypoint-initdb.d:ro postgres:16-alpine >/dev/null
+for i in $(seq 1 60); do docker logs $PG 2>&1 | grep -q "init process complete" && docker exec $PG pg_isready -q -U agente && break; sleep 1; done
+# chat_historico é criada pelo nó de memória do n8n (não está no sql/); o teste só conta as linhas.
+q "create table if not exists chat_historico (id serial primary key, session_id varchar(255) not null, message jsonb not null)" >/dev/null
+echo "banco descartável: $(q "select count(*) from information_schema.tables where table_schema='public'") tabelas (fila_envio: $(q "select to_regclass('fila_envio') is not null"))"
 FALHAS=0
 ok() { if [ "$2" = "$3" ]; then echo "PASSOU  $1"; else echo "FALHOU  $1  (esperado: $3 | obtido: $2)"; FALHAS=$((FALHAS+1)); fi; }
 
@@ -40,6 +50,8 @@ q "delete from avisos where telefone_lead='$L'" >/dev/null; q "delete from leads
 SENHA=$(openssl rand -hex 16)   # senha de teste: a real não entra no descartável
 docker rm -f $T >/dev/null 2>&1
 docker run -d --name $T --network "$NET" --env-file "$REPO/.env" \
+  -e AGENTE_DB_HOST=$PG -e AGENTE_DB_PORT=5432 -e AGENTE_DB_NAME=agente -e AGENTE_DB_USER=agente -e AGENTE_DB_PASSWORD="$PGPW" \
+  -e ENVIO_LIGADO=false -e EVOLUTION_API_URL=http://127.0.0.1:9 -e EVOLUTION_API_KEY= \
   -e OPENROUTER_API_KEY= -e ALLOWED_NUMBERS="$ALLOWED,$L" \
   -e CATALOGO_URL=http://127.0.0.1:8099/api/imoveis.json \
   -e WEBHOOK_SENHA="$SENHA" -e N8N_ENCRYPTION_KEY=x$(head -c 18 /dev/urandom | base64 | tr -d '/+=') -e N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
@@ -55,6 +67,7 @@ const e=process.env;
 require("fs").writeFileSync("/tmp/cred.json",JSON.stringify([
  {id:"TFpgAgente000001",name:"Postgres Agente",type:"postgres",data:{host:e.AGENTE_DB_HOST,database:e.AGENTE_DB_NAME,user:e.AGENTE_DB_USER,password:e.AGENTE_DB_PASSWORD,port:Number(e.AGENTE_DB_PORT),ssl:"disable",allowUnauthorizedCerts:false,sshTunnel:false}},
  {id:"TFwebhookSenha01",name:"Senha do webhook (porteiro)",type:"httpHeaderAuth",data:{name:"x-senha-porteiro",value:e.WEBHOOK_SENHA}},
+ {id:"TFevolutionEnv01",name:"Evolution API (envio)",type:"httpHeaderAuth",data:{name:"apikey",value:"chave-falsa-teste-fase5"}},
  {id:"TFopenRouter0001",name:"OpenRouter Agente",type:"openRouterApi",data:{apiKey:"chave-falsa-teste-fase5",url:"http://127.0.0.1:9/v1"}}]),{mode:0o600});'
 for i in 1 2 3; do
   R=$(docker exec $T sh -c 'n8n import:credentials --input=/tmp/cred.json 2>&1 | grep -iE "success|error" | tail -1')
@@ -70,7 +83,7 @@ modo ok; sleep 1
 ok "servidor falso do catálogo responde (versao 1, 12 imóveis)" \
    "$(docker exec $T node -e 'fetch(process.env.CATALOGO_URL).then(r=>r.json()).then(j=>console.log(j.versao+"|"+j.imoveis.length)).catch(e=>console.log("ERRO "+e.message))')" "1|12"
 docker exec $T mkdir -p /tmp/wf
-for f in tool-buscar-imoveis tool-ver-imovel testes-buscar-imoveis testes-catalogo notificar-admin tool-atualizar-lead \
+for f in enviar-da-fila tool-buscar-imoveis tool-ver-imovel testes-buscar-imoveis testes-catalogo notificar-admin tool-atualizar-lead \
          tool-pedir-humano testes-fase5 agente-terra-firme-v1 porteiro-whatsapp; do
   docker cp "$REPO/n8n/workflows/$f.json" $T:/tmp/wf/$f.json >/dev/null
   docker exec $T sh -c "n8n import:workflow --input=/tmp/wf/$f.json 2>&1 | grep -iE 'success|error' | sed 's/^/  $f: /'"
@@ -79,7 +92,7 @@ done
 # estas antes do fluxo principal). Em 01/12/2026 a publicação do "notificar admin" falhou uma vez
 # logo após o servidor subir e derrubou as seguintes em cascata. Por isso: até 3 tentativas cada,
 # e o teste PARA se alguma não publicar (em vez de rodar 15 minutos de cenários fadados a falhar).
-for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal TFporteiroWhatsapp; do
+for id in TFenviarDaFila TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLead TFtoolPedirHumano TFagenteV1Principal TFporteiroWhatsapp; do
   for tent in 1 2 3; do
     R=$(docker exec $T sh -c "n8n publish:workflow --id=$id 2>&1 | grep -iE 'error|cannot|failed'")
     [ -z "$R" ] && break
@@ -89,7 +102,7 @@ for id in TFtoolBuscarImoveis TFtoolVerImovel TFnotificarAdmin TFtoolAtualizarLe
 done
 echo "publicado SÓ no descartável; aguardando o servidor aplicar (fila a cada 15 s)..."; sleep 25
 ATIVOS=$(docker exec $T sh -c 'n8n list:workflow --active=true 2>/dev/null' | grep -c '^TF')
-echo "workflows ativos no descartável: $ATIVOS (esperado 7)"
+echo "workflows ativos no descartável: $ATIVOS (esperado 8)"
 
 echo; echo "######## T1–T10 (buscar_imoveis)"
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 $T n8n execute --id TFtestesBuscaImoveis --rawOutput 2>/dev/null > /tmp/f5t.out
@@ -120,7 +133,7 @@ done
 ok "modo ok de novo: as duas ferramentas acham o imóvel" "$(cat_teste ok)" "ok|ok|false"
 
 echo; echo "######## S0–S12 (segurança: param ANTES da IA)"
-cd "$REPO" && N8N_CONTAINER=$T bash testes/rodar-testes-seguranca.sh | tee /tmp/f5s.out
+cd "$REPO" && N8N_CONTAINER=$T PG_CONTAINER=$PG bash testes/rodar-testes-seguranca.sh | tee /tmp/f5s.out
 ok "S0–S12 e S8: todos passaram" "$(grep -o 'TOTAL S: [0-9/]*' /tmp/f5s.out | tr '\n' ' ')" "TOTAL S: 13/13 TOTAL S: 13/13 "
 ok "S0–S12: 4 linhas novas na deduplicação; S8: nenhuma" "$(grep -oE 'processadas: [0-9]+' /tmp/f5s.out | tr '\n' ' ')" "processadas: 4 processadas: 0 "
 
@@ -249,6 +262,13 @@ ok "H4 continua 1 aviso 'bot voltou'" "$(avisos handoff_expirou)" "1"
 echo "-- texto do aviso 'bot voltou':"
 q "select texto from avisos where telefone_lead='$L' and tipo='handoff_expirou'" | sed 's/^/   /'
 
+echo; echo "######## Fila de envio (ENVIO_LIGADO=false neste teste)"
+ok "respostas e avisos do WhatsApp entraram na fila e TODOS ficaram bloqueados (envio_desligado)" \
+   "$(q "select (count(*) > 0)::text||'|'||string_agg(distinct status||':'||motivo, ' ')||'|'||count(*) filter (where origem='aviso') from fila_envio")" \
+   "true|bloqueado:envio_desligado|3"
+ok "nada do chat de teste (teste-f5-*) entrou na fila; os avisos dele ficaram simulados" \
+   "$(q "select count(*) from fila_envio where destino like 'teste-%'")|$(q "select string_agg(distinct status, ',') from avisos where telefone_lead='$TF5'")" "0|simulado"
+
 echo; echo "######## Chamadas ao modelo (contadas nas execuções do descartável)"
 docker cp $S/contar-chamadas-llm.js $T:/tmp/cc.js >/dev/null
 docker exec $T node /tmp/cc.js | tee /tmp/f5c.out | grep -vE "^execução .*principal 0x \| reserva 0x$"
@@ -261,7 +281,7 @@ q "delete from leads where telefone in ('$L','$TF5')" >/dev/null
 q "delete from interacoes where id > $A and telefone in ('$L','$ADM')" >/dev/null
 [ "$ADM_EXISTIA" = "0" ] && q "delete from leads where telefone='$ADM'" >/dev/null
 q "delete from mensagens_processadas where message_id like 'TESTE-%'" >/dev/null
-docker rm -f $T >/dev/null && echo; echo "limpo: lead falso, lead de teste, avisos e registros do teste; descartável removido"
+docker rm -f $T $PG >/dev/null && docker network rm $NET >/dev/null && echo; echo "limpo: n8n, banco e rede descartáveis removidos"
 rm -f /tmp/f5t.out /tmp/f5tt.out /tmp/f5cat.out /tmp/f5a.out /tmp/f5c.out
 echo; [ $FALHAS -eq 0 ] && echo "RESULTADO: todas as checagens de banco/webhook passaram" || echo "RESULTADO: $FALHAS checagem(ns) FALHARAM"
 exit $FALHAS

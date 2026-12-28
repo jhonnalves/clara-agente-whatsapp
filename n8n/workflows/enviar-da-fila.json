@@ -1,0 +1,272 @@
+{
+  "id": "TFenviarDaFila",
+  "name": "TF | enviar da fila",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Belem",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "id": "47b8dd77-27b8-5a2f-80cc-ae6d06485685",
+      "name": "Chamado por outro workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "fila_id",
+              "type": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a79e6d12-b422-5866-8324-5aa768581f26",
+      "name": "Pegar da fila",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE fila_envio SET status = 'conferindo', conferido_em = now()\n WHERE id = NULLIF($1, '')::bigint AND status = 'pendente'\nRETURNING id, origem, destino, texto, aviso_id, interacao_id,\n          floor(extract(epoch FROM now() - criado_em))::int AS idade_s;",
+        "options": {
+          "queryReplacement": "={{ [ String($json.fila_id ?? '') ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "f81066ad-5e6b-5fa0-bf33-2d1356017a11",
+      "name": "Segunda conferência",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 2ª CONFERÊNCIA: a última porta antes do WhatsApp. Cada regra sozinha já impede o envio.\n// Lê o ambiente do n8n AGORA (ALLOWED_NUMBERS, ADMIN_NUMBER, ENVIO_LIGADO...), sem confiar no porteiro.\n// Na dúvida, NÃO envia (e o motivo fica gravado na fila).\nconst item = $json;   // linha da fila, ou {} se não havia item pendente com esse id\nif (!item.id) {\n  return { json: { fila_id: null, enviar: false, status: 'nada', motivo: 'nenhum item pendente com esse id' } };\n}\nconst digitos = s => String(s ?? '').replace(/\\D/g, '');\n// Forma canônica (com o 9): \"com e sem o 9\" são o MESMO número, dos dois lados da comparação.\nconst canonico = n => /^55\\d{2}[6-9]\\d{7}$/.test(n) ? n.slice(0, 4) + '9' + n.slice(4) : n;\nconst permitidos = new Set(String($env.ALLOWED_NUMBERS || '').split(',').map(digitos).filter(Boolean).map(canonico));\nconst admin = canonico(digitos($env.ADMIN_NUMBER));\nconst bruto = String(item.destino ?? '').trim();\nconst destino = /^\\d{10,15}$/.test(bruto) ? canonico(bruto) : '';   // grupo, \"teste-...\", @lid: inválido\nconst texto = String(item.texto ?? '');\nconst instancia = String($env.EVOLUTION_INSTANCE || '').trim();\nconst base = String($env.EVOLUTION_API_URL || '').trim().replace(/\\/+$/, '');\nconst idadeMax = Number($env.ENVIO_IDADE_MAX_MIN) > 0 ? Number($env.ENVIO_IDADE_MAX_MIN) : 5;\n// Chave geral: só \"true\" liga. Vazia, ausente ou qualquer outro valor = desligada.\nconst ligado = String($env.ENVIO_LIGADO ?? '').trim().toLowerCase() === 'true';\n\nconst motivos = [];\nif (!/\\S/.test(texto)) motivos.push('texto_vazio');\nif (!destino) motivos.push('destino_invalido');\nif (item.origem === 'aviso') {\n  if (!admin || destino !== admin) motivos.push('aviso_so_vai_para_o_admin');\n} else if (item.origem === 'resposta') {\n  if (!destino || !permitidos.has(destino)) motivos.push('fora_da_lista');\n} else {\n  motivos.push('origem_desconhecida');\n}\nif (!(Number(item.idade_s) >= 0) || Number(item.idade_s) > idadeMax * 60) motivos.push('antigo');\nif (!instancia) motivos.push('sem_instancia');\nif (!/^https?:\\/\\//.test(base)) motivos.push('sem_url_da_evolution');\nif (!ligado) motivos.push('envio_desligado');\n\nconst enviar = motivos.length === 0;\nreturn { json: {\n  fila_id: item.id, origem: item.origem, enviar,\n  status: enviar ? 'enviando' : 'bloqueado', motivo: motivos.join(','),\n  numero: destino, texto,\n  url_envio: enviar ? `${base}/message/sendText/${encodeURIComponent(instancia)}` : '',\n} };\n"
+      }
+    },
+    {
+      "id": "552e0595-8c1c-5146-b931-a83fc442a5ba",
+      "name": "Pode enviar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "552e0595-8c1c-5146-b931-a83fc442a5ba",
+              "leftValue": "={{ $json.enviar === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e0082136-9c86-5483-9775-11e7818a4704",
+      "name": "Evolution: enviar texto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url_envio }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $json.numero, text: $json.texto }) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TFevolutionEnv01",
+          "name": "Evolution API (envio)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "deaf683c-34f9-5252-822a-5d4d2bc3818c",
+      "name": "Resultado do envio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// O que a Evolution respondeu. 2xx = enviado; qualquer outra coisa = erro (sem nova tentativa).\n// O motivo gravado nunca leva a chave da Evolution (ela fica na credencial, não na resposta).\nconst c = $('Segunda conferência').first().json;\nconst r = $json;\nconst curto = v => String(typeof v === 'string' ? v : JSON.stringify(v ?? '')).replace(/\\s+/g, ' ').slice(0, 200);\nconst codigo = Number(r.statusCode);\nlet status, motivo = '', resposta = '';\nif (r.error) {\n  status = 'erro'; motivo = 'evolution: ' + curto(r.error.message ?? r.error);\n} else if (codigo >= 200 && codigo < 300) {\n  status = 'enviado'; resposta = String(r.body?.key?.id ?? '');\n} else {\n  status = 'erro'; motivo = `evolution: HTTP ${codigo || '?'} ` + curto(r.body);\n}\nreturn { json: { fila_id: c.fila_id, status, motivo, resposta } };\n"
+      }
+    },
+    {
+      "id": "89f9a475-f164-5022-85e1-adcc9827abc8",
+      "name": "Marcar resultado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1340,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH f AS (\n  UPDATE fila_envio SET status = $2, motivo = NULLIF($3, ''), resposta_evolution = NULLIF($4, ''),\n         enviado_em = CASE WHEN $2 = 'enviado' THEN now() END\n   WHERE id = NULLIF($1, '')::bigint AND status = 'conferindo' AND $2 IN ('enviado', 'bloqueado', 'erro')\n  RETURNING id, aviso_id, status, motivo\n), a AS (\n  UPDATE avisos SET status = f.status, erro = f.motivo,\n         enviado_em = CASE WHEN f.status = 'enviado' THEN now() END\n    FROM f WHERE avisos.id = f.aviso_id\n  RETURNING avisos.id\n)\nSELECT NULLIF($1, '')::bigint AS fila_id, COALESCE((SELECT status FROM f), $2) AS status,\n       COALESCE((SELECT motivo FROM f), NULLIF($3, '')) AS motivo, (SELECT count(*) FROM a)::int AS avisos_atualizados;",
+        "options": {
+          "queryReplacement": "={{ [ String($json.fila_id ?? ''), $json.status, $json.motivo || '', $json.resposta || '' ] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "TFpgAgente000001",
+          "name": "Postgres Agente"
+        }
+      }
+    },
+    {
+      "id": "4ad79a11-72cd-5236-98d7-2ccdb52205f3",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -360
+      ],
+      "parameters": {
+        "width": 1000,
+        "height": 240,
+        "content": "## Enviar da fila (fase 7, etapa 3)\nÚnico workflow que envia pelo WhatsApp. Recebe o id de UM item da `fila_envio`.\n1. *Pegar da fila*: só item `pendente` (vira `conferindo`; o mesmo id nunca sai duas vezes).\n2. *Segunda conferência*: lista (`ALLOWED_NUMBERS`, com e sem o 9), aviso só para o `ADMIN_NUMBER`, texto não vazio, item com menos de `ENVIO_IDADE_MAX_MIN` (5), e a chave `ENVIO_LIGADO=true`.\n3. Passou em tudo: UMA chamada à Evolution, sem nova tentativa.\n4. *Marcar resultado*: `enviado`, `bloqueado` ou `erro`, com o motivo (e o aviso também)."
+      }
+    }
+  ],
+  "connections": {
+    "Chamado por outro workflow": {
+      "main": [
+        [
+          {
+            "node": "Pegar da fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pegar da fila": {
+      "main": [
+        [
+          {
+            "node": "Segunda conferência",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Segunda conferência": {
+      "main": [
+        [
+          {
+            "node": "Pode enviar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pode enviar?": {
+      "main": [
+        [
+          {
+            "node": "Evolution: enviar texto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evolution: enviar texto": {
+      "main": [
+        [
+          {
+            "node": "Resultado do envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resultado do envio": {
+      "main": [
+        [
+          {
+            "node": "Marcar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

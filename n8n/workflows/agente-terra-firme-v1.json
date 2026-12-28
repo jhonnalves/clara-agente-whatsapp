@@ -1209,7 +1209,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)\nVALUES ($1, NULLIF($2, ''), $3, NULLIF($4, ''), string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))\nRETURNING id AS interacao_id,\n  -- resposta NULL = silêncio (humano atendendo). Só o chat de teste mostra esta nota;\n  -- no WhatsApp (fase 7) resposta NULL significa \"não enviar nada\".\n  COALESCE(resposta, '(sem resposta: um corretor está atendendo este número e a IA ficou em silêncio)') AS output;",
+        "query": "WITH log AS (\n  INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)\n  VALUES ($1, NULLIF($2, ''), $3, NULLIF($4, ''), string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))\n  RETURNING id, telefone, resposta\n), fila AS (\n  INSERT INTO fila_envio (origem, destino, texto, interacao_id)\n  SELECT 'resposta', telefone, resposta, id FROM log\n   WHERE telefone ~ '^[0-9]{10,15}$' AND COALESCE(resposta, '') ~ '[^[:space:]]'\n  RETURNING id\n)\nSELECT log.id AS interacao_id,\n  -- resposta NULL = silêncio (humano atendendo). Só o chat de teste mostra esta nota;\n  -- no WhatsApp resposta NULL significa \"não enviar nada\" (não entra na fila).\n  COALESCE(log.resposta, '(sem resposta: um corretor está atendendo este número e a IA ficou em silêncio)') AS output,\n  (SELECT id FROM fila) AS fila_id\nFROM log;",
         "options": {
           "queryReplacement": "={{ [ $('Preparar entrada').item.json.telefone, $json.modelo || '', $('Preparar entrada').item.json.texto, $json.output, ($json.tools || []).join(','), Date.now() - $('Preparar entrada').item.json.inicio_ms, $json.erro || '' ] }}",
           "queryBatching": "independently"
@@ -1220,6 +1220,52 @@
           "id": "TFpgAgente000001",
           "name": "Postgres Agente"
         }
+      }
+    },
+    {
+      "id": "13cdfc29-d11e-5334-8a27-d6cdc6ed7af6",
+      "name": "Enviar da fila",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        4520,
+        160
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "TFenviarDaFila",
+          "mode": "id",
+          "cachedResultName": "TF | enviar da fila"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8f05fc7e-5c92-595e-9bc8-a451ee194552",
+      "name": "Saída",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4740,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// ÚLTIMO nó do principal: devolve o texto da resposta (é o que o chat de teste mostra, pelo\n// \"último nó\") e o resultado do envio. O envio já aconteceu (ou não) no \"Enviar da fila\".\nconst r = $('Registrar interação').first().json;\nconst e = $json;\nreturn { json: {\n  output: r.output, interacao_id: r.interacao_id, fila_id: r.fila_id ?? null,\n  envio: e.status ?? (e.error ? 'erro_ao_chamar_o_envio' : null), envio_motivo: e.motivo ?? null,\n} };\n"
       }
     },
     {
@@ -1234,7 +1280,7 @@
       "parameters": {
         "width": 900,
         "height": 280,
-        "content": "## Agente Terra Firme - v1 (fase 5: lead e humano)\n**WhatsApp:** *TF | porteiro WhatsApp* (senha + filtro) → Dedupe → Carregar lead → Decidir caminho → (comando | silêncio | pedido direto | Agente) → Registrar.\n**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter. No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n**Testes S0–S12:** ficam no porteiro; param aqui ANTES da IA (não gastam nada).\n**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n**Imóveis:** catálogo do site (`/api/imoveis.json`), lido nas ferramentas buscar_imoveis e ver_imovel.\nPrompt: `prompts/` (ver PROMPT_VERSAO no gerador). Explicação nó a nó: `docs/COMO-FUNCIONA.md`."
+        "content": "## Agente Terra Firme - v1 (fase 5: lead e humano)\n**WhatsApp:** *TF | porteiro WhatsApp* (senha + filtro) → Dedupe → Carregar lead → Decidir caminho → (comando | silêncio | pedido direto | Agente) → Registrar.\n**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter. No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n**Testes S0–S12:** ficam no porteiro; param aqui ANTES da IA (não gastam nada).\n**Envio (fase 7):** a resposta entra na tabela `fila_envio` (no mesmo comando do registro) e o *TF | enviar da fila* confere de novo (lista, admin, idade, `ENVIO_LIGADO`) antes de enviar. Chat de teste e silêncio não entram na fila. Nenhum nó DESTE workflow fala com a Evolution.\n**Imóveis:** catálogo do site (`/api/imoveis.json`), lido nas ferramentas buscar_imoveis e ver_imovel.\nPrompt: `prompts/` (ver PROMPT_VERSAO no gerador). Explicação nó a nó: `docs/COMO-FUNCIONA.md`."
       }
     }
   ],
@@ -1584,6 +1630,28 @@
         [
           {
             "node": "Registrar interação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar interação": {
+      "main": [
+        [
+          {
+            "node": "Enviar da fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar da fila": {
+      "main": [
+        [
+          {
+            "node": "Saída",
             "type": "main",
             "index": 0
           }

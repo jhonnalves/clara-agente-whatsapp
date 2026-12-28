@@ -13,7 +13,8 @@ C=${N8N_CONTAINER:-agente_n8n}   # outro container: N8N_CONTAINER=nome bash ...
 docker cp testes/relatorio-seguranca.js $C:/tmp/relatorio.js >/dev/null
 # A CLI sobe o próprio task runner: outra porta de broker evita colidir com o n8n principal.
 EXE="docker exec -e N8N_RUNNERS_BROKER_PORT=5699"
-q() { docker exec agente_postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\""; }
+PG=${PG_CONTAINER:-agente_postgres}   # banco descartável do rodar-testes-fase5.sh: PG_CONTAINER=nome
+q() { docker exec $PG sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\""; }
 
 A=$(q "select count(*) from mensagens_processadas")
 echo "######## RODADA 1: S0–S7 e S9–S12 (ALLOWED_NUMBERS do .env)"

@@ -131,7 +131,7 @@ const LEAD = { telefone: '5591900000099', nome: 'Maria Silva', finalidade: 'comp
   valor_max: '200000', financiamento: 'mcmv', prazo: 'ate_3_meses', imoveis_interesse: ['FAKE-0001'], quer_alerta: false,
   humano_motivo: 'visita', humano_desde: '2026-11-30T21:00:00-03:00', humano_ate: '2026-12-01T21:00:00-03:00' };
 const aviso = (tipo, lead = LEAD, resumo = '') => rodar(code(notificar, 'Montar aviso'), {
-  $json: lead, $: $de({ 'Chamado por outro workflow': { tipo, resumo } }) }).json;
+  $env, $json: lead, $: $de({ 'Chamado por outro workflow': { tipo, resumo } }) }).json;
 let a = aviso('lead_qualificado');
 checa('avisos', 'AV1', 'qualificado: título, telefone+nome, perfil e link wa.me; chave por lead',
   a.texto.startsWith('🟢 *Lead qualificado*\n📱 5591900000099 (Maria Silva)\nPerfil: compra; casa; Bragança;') &&
@@ -148,6 +148,8 @@ checa('avisos', 'AV4', 'expirou: cita motivo e início da pausa; chave por pausa
   a.texto.includes('A pausa (visita, desde 30/11 às 21:00) venceu') && a.chave_unica.startsWith('expirou:5591900000099:'), a.texto);
 a = aviso('lead_qualificado', { ...LEAD, telefone: 'teste-abc', nome: null });
 checa('avisos', 'AV5', 'chat de teste: sem link wa.me e sem nome', !a.texto.includes('wa.me') && a.texto.includes('📱 teste-abc\n'), a.texto);
+checa('avisos', 'AV6', 'fase 7: destino do aviso = ADMIN_NUMBER canônico (o .env tem o admin SEM o 9)',
+  aviso('quer_alerta').destino === ADMIN, aviso('quer_alerta').destino);
 let lancou = false;
 try { aviso('outro'); } catch (e) { lancou = /tipo de aviso desconhecido/.test(e.message); }
 checa('avisos', 'AV6', 'tipo desconhecido falha alto', lancou);
@@ -551,7 +553,7 @@ checa('fluxo', 'G1', 'Preparar entrada → Carregar lead → Decidir caminho', d
 checa('fluxo', 'G2', 'ordem: comando → trava → pedido explícito → É texto? (IA)',
   destinos('É comando?', 1)[0] === 'Humano ativo?' && destinos('Humano ativo?', 1)[0] === 'Pedido explícito de pessoa?' &&
   destinos('Pedido explícito de pessoa?', 1)[0] === 'É texto?' && destinos('É texto?', 0)[0] === 'Agente Terra Firme');
-checa('fluxo', 'G3', 'ramo "trava venceu" fica ACIMA (roda antes, Registrar continua sendo o último nó)',
+checa('fluxo', 'G3', 'ramo "trava venceu" fica ACIMA (roda antes, a Saída continua sendo o último nó)',
   ferr('Trava venceu?').position[1] < ferr('É comando?').position[1]);
 const ligadasAoAgente = Object.entries(c).filter(([, v]) => v.ai_tool).map(([k]) => k).sort();
 checa('fluxo', 'G4', 'agente tem as 4 ferramentas', JSON.stringify(ligadasAoAgente) === '["atualizar_lead","buscar_imoveis","pedir_humano","ver_imovel"]', JSON.stringify(ligadasAoAgente));

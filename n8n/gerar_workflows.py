@@ -15,6 +15,9 @@ CRED_OR = {"openRouterApi": {"id": "TFopenRouter0001", "name": "OpenRouter Agent
 # Senha que a Evolution manda em toda chamada do webhook (cabeçalho). O valor fica no .env
 # (WEBHOOK_SENHA) e na credencial do n8n, nunca aqui.
 CRED_SENHA = {"httpHeaderAuth": {"id": "TFwebhookSenha01", "name": "Senha do webhook (porteiro)"}}
+# Fase 7, etapa 3: chave da Evolution para ENVIAR (cabeçalho "apikey"). Valor = EVOLUTION_API_KEY do .env,
+# só na credencial do n8n. Usada por UM nó, no workflow "TF | enviar da fila".
+CRED_EVO_ENVIO = {"httpHeaderAuth": {"id": "TFevolutionEnv01", "name": "Evolution API (envio)"}}
 WF_MAIN = "TFagenteV1Principal"
 NOME_MAIN = "Agente Terra Firme - v1"
 WF_PORTEIRO = "TFporteiroWhatsapp"   # fase 7: única porta de entrada do WhatsApp
@@ -28,6 +31,10 @@ WF_ATUALIZAR = "TFtoolAtualizarLead"
 WF_PEDIR = "TFtoolPedirHumano"
 WF_NOTIFICAR = "TFnotificarAdmin"
 WF_TESTES5 = "TFtestesFase5"
+# fase 7, etapa 3: envio pela fila
+WF_ENVIAR = "TFenviarDaFila"
+NOME_ENVIAR = "TF | enviar da fila"
+WF_TESTESENVIO = "TFtestesEnvio"
 NOME_BUSCAR = "TF | tool buscar_imoveis"
 NOME_VER = "TF | tool ver_imovel"
 NOME_ATUALIZAR = "TF | tool atualizar_lead"
@@ -958,12 +965,27 @@ return { json: {
 } };
 """
 
-SQL_LOG = """INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)
-VALUES ($1, NULLIF($2, ''), $3, NULLIF($4, ''), string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))
-RETURNING id AS interacao_id,
+# Fase 7, etapa 3: o MESMO comando grava a interação e, se for o caso, põe a resposta na FILA de envio
+# (tabela fila_envio, sql/003_fila_envio.sql). Entra na fila só:
+#  - telefone de WhatsApp (só dígitos). O chat de teste ("teste-...") nunca entra;
+#  - resposta com algum caractere visível. Silêncio (humano atendendo) grava resposta NULL e não entra.
+# Quem envia é o "TF | enviar da fila", que confere tudo de novo (2ª conferência) antes de enviar.
+SQL_LOG = """WITH log AS (
+  INSERT INTO interacoes (telefone, modelo, entrada, resposta, tools_usadas, duracao_ms, erro)
+  VALUES ($1, NULLIF($2, ''), $3, NULLIF($4, ''), string_to_array(NULLIF($5, ''), ','), $6::int, NULLIF($7, ''))
+  RETURNING id, telefone, resposta
+), fila AS (
+  INSERT INTO fila_envio (origem, destino, texto, interacao_id)
+  SELECT 'resposta', telefone, resposta, id FROM log
+   WHERE telefone ~ '^[0-9]{10,15}$' AND COALESCE(resposta, '') ~ '[^[:space:]]'
+  RETURNING id
+)
+SELECT log.id AS interacao_id,
   -- resposta NULL = silêncio (humano atendendo). Só o chat de teste mostra esta nota;
-  -- no WhatsApp (fase 7) resposta NULL significa "não enviar nada".
-  COALESCE(resposta, '(sem resposta: um corretor está atendendo este número e a IA ficou em silêncio)') AS output;"""
+  -- no WhatsApp resposta NULL significa "não enviar nada" (não entra na fila).
+  COALESCE(log.resposta, '(sem resposta: um corretor está atendendo este número e a IA ficou em silêncio)') AS output,
+  (SELECT id FROM fila) AS fila_id
+FROM log;"""
 
 # Parâmetros em LISTA: o Postgres recebe cada valor separado (sem risco de SQL injection
 # e sem quebrar quando o texto tem vírgula).
@@ -1443,18 +1465,193 @@ switch (tipo) {
   default:
     throw new Error(`tipo de aviso desconhecido: "${tipo}"`);
 }
-return { json: { telefone: tel, tipo, texto: linhas.filter(Boolean).join('\n'), chave_unica: chave } };
+// destino: o ADMIN_NUMBER na forma canônica. Aviso só vai para ele (a 2ª conferência confere de novo).
+return { json: { telefone: tel, tipo, texto: linhas.filter(Boolean).join('\n'), chave_unica: chave,
+  destino: canonico($env.ADMIN_NUMBER) } };
 """
 
-# Fase 5: só REGISTRA (status 'simulado'). Não há nó de envio neste workflow.
-# Fase 7: entra um nó de envio DEPOIS deste, que marca 'enviado'.
+# Fase 7, etapa 3: o aviso NOVO de um lead do WhatsApp (telefone só com dígitos) entra na FILA de envio,
+# para o ADMIN_NUMBER, no mesmo comando que o grava (status 'pendente'). Aviso de lead do chat de teste
+# ("teste-...") ou sem ADMIN_NUMBER continua só registrado ('simulado'), como na fase 5.
+# AVISOS ANTIGOS NUNCA SAEM: a fila só recebe o aviso no momento em que ele é criado. Nenhum comando lê a
+# tabela avisos para enviar, então os 'simulado' de antes da etapa 3 ficam parados para sempre.
+# Repetido (mesma chave_unica): não grava nem entra na fila.
 SQL_GRAVAR_AVISO = """WITH ins AS (
   INSERT INTO avisos (telefone_lead, tipo, texto, chave_unica, status)
-  VALUES ($1, $2, $3, $4, 'simulado')
+  VALUES ($1, $2, $3, $4,
+          CASE WHEN $1 ~ '^[0-9]{10,15}$' AND $5 ~ '^[0-9]{10,15}$' THEN 'pendente' ELSE 'simulado' END)
   ON CONFLICT (chave_unica) DO NOTHING
+  RETURNING id, status, texto
+), fila AS (
+  INSERT INTO fila_envio (origem, destino, texto, aviso_id)
+  SELECT 'aviso', $5, texto, id FROM ins WHERE status = 'pendente'
   RETURNING id
 )
-SELECT $4::text AS chave_unica, (SELECT id FROM ins) AS aviso_id, EXISTS (SELECT 1 FROM ins) AS gravado;"""
+SELECT $4::text AS chave_unica, (SELECT id FROM ins) AS aviso_id, EXISTS (SELECT 1 FROM ins) AS gravado,
+       (SELECT id FROM fila) AS fila_id;"""
+
+# ---------------------------------------------------------------- fase 7, etapa 3: envio pela fila
+# "TF | enviar da fila" recebe o id de UM item da fila e:
+#  1) pega o item, se ainda estiver 'pendente' (marca 'conferindo' no mesmo comando: chamado duas vezes
+#     com o mesmo id, só a primeira acha o item. Nada é enviado duas vezes);
+#  2) 2ª conferência, em código, lendo o ambiente do n8n NA HORA (não usa nada calculado pelo porteiro);
+#  3) só se passou em tudo: UMA chamada à Evolution (sem nova tentativa automática: uma 2ª tentativa
+#     poderia mandar a mesma mensagem duas vezes);
+#  4) grava o resultado no item (enviado / bloqueado / erro, com o motivo) e no aviso, se for aviso.
+SQL_PEGAR_DA_FILA = """UPDATE fila_envio SET status = 'conferindo', conferido_em = now()
+ WHERE id = NULLIF($1, '')::bigint AND status = 'pendente'
+RETURNING id, origem, destino, texto, aviso_id, interacao_id,
+          floor(extract(epoch FROM now() - criado_em))::int AS idade_s;"""
+
+JS_SEGUNDA_CONFERENCIA = r"""// 2ª CONFERÊNCIA: a última porta antes do WhatsApp. Cada regra sozinha já impede o envio.
+// Lê o ambiente do n8n AGORA (ALLOWED_NUMBERS, ADMIN_NUMBER, ENVIO_LIGADO...), sem confiar no porteiro.
+// Na dúvida, NÃO envia (e o motivo fica gravado na fila).
+const item = $json;   // linha da fila, ou {} se não havia item pendente com esse id
+if (!item.id) {
+  return { json: { fila_id: null, enviar: false, status: 'nada', motivo: 'nenhum item pendente com esse id' } };
+}
+const digitos = s => String(s ?? '').replace(/\D/g, '');
+// Forma canônica (com o 9): "com e sem o 9" são o MESMO número, dos dois lados da comparação.
+const canonico = n => /^55\d{2}[6-9]\d{7}$/.test(n) ? n.slice(0, 4) + '9' + n.slice(4) : n;
+const permitidos = new Set(String($env.ALLOWED_NUMBERS || '').split(',').map(digitos).filter(Boolean).map(canonico));
+const admin = canonico(digitos($env.ADMIN_NUMBER));
+const bruto = String(item.destino ?? '').trim();
+const destino = /^\d{10,15}$/.test(bruto) ? canonico(bruto) : '';   // grupo, "teste-...", @lid: inválido
+const texto = String(item.texto ?? '');
+const instancia = String($env.EVOLUTION_INSTANCE || '').trim();
+const base = String($env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
+const idadeMax = Number($env.ENVIO_IDADE_MAX_MIN) > 0 ? Number($env.ENVIO_IDADE_MAX_MIN) : 5;
+// Chave geral: só "true" liga. Vazia, ausente ou qualquer outro valor = desligada.
+const ligado = String($env.ENVIO_LIGADO ?? '').trim().toLowerCase() === 'true';
+
+const motivos = [];
+if (!/\S/.test(texto)) motivos.push('texto_vazio');
+if (!destino) motivos.push('destino_invalido');
+if (item.origem === 'aviso') {
+  if (!admin || destino !== admin) motivos.push('aviso_so_vai_para_o_admin');
+} else if (item.origem === 'resposta') {
+  if (!destino || !permitidos.has(destino)) motivos.push('fora_da_lista');
+} else {
+  motivos.push('origem_desconhecida');
+}
+if (!(Number(item.idade_s) >= 0) || Number(item.idade_s) > idadeMax * 60) motivos.push('antigo');
+if (!instancia) motivos.push('sem_instancia');
+if (!/^https?:\/\//.test(base)) motivos.push('sem_url_da_evolution');
+if (!ligado) motivos.push('envio_desligado');
+
+const enviar = motivos.length === 0;
+return { json: {
+  fila_id: item.id, origem: item.origem, enviar,
+  status: enviar ? 'enviando' : 'bloqueado', motivo: motivos.join(','),
+  numero: destino, texto,
+  url_envio: enviar ? `${base}/message/sendText/${encodeURIComponent(instancia)}` : '',
+} };
+"""
+
+JS_RESULTADO_ENVIO = r"""// O que a Evolution respondeu. 2xx = enviado; qualquer outra coisa = erro (sem nova tentativa).
+// O motivo gravado nunca leva a chave da Evolution (ela fica na credencial, não na resposta).
+const c = $('Segunda conferência').first().json;
+const r = $json;
+const curto = v => String(typeof v === 'string' ? v : JSON.stringify(v ?? '')).replace(/\s+/g, ' ').slice(0, 200);
+const codigo = Number(r.statusCode);
+let status, motivo = '', resposta = '';
+if (r.error) {
+  status = 'erro'; motivo = 'evolution: ' + curto(r.error.message ?? r.error);
+} else if (codigo >= 200 && codigo < 300) {
+  status = 'enviado'; resposta = String(r.body?.key?.id ?? '');
+} else {
+  status = 'erro'; motivo = `evolution: HTTP ${codigo || '?'} ` + curto(r.body);
+}
+return { json: { fila_id: c.fila_id, status, motivo, resposta } };
+"""
+
+# Grava o resultado. Só mexe no item que ESTA execução pegou ('conferindo'). O aviso ligado ao item
+# recebe o mesmo status (enviado / bloqueado / erro, com o motivo em "erro").
+SQL_MARCAR_ENVIO = """WITH f AS (
+  UPDATE fila_envio SET status = $2, motivo = NULLIF($3, ''), resposta_evolution = NULLIF($4, ''),
+         enviado_em = CASE WHEN $2 = 'enviado' THEN now() END
+   WHERE id = NULLIF($1, '')::bigint AND status = 'conferindo' AND $2 IN ('enviado', 'bloqueado', 'erro')
+  RETURNING id, aviso_id, status, motivo
+), a AS (
+  UPDATE avisos SET status = f.status, erro = f.motivo,
+         enviado_em = CASE WHEN f.status = 'enviado' THEN now() END
+    FROM f WHERE avisos.id = f.aviso_id
+  RETURNING avisos.id
+)
+SELECT NULLIF($1, '')::bigint AS fila_id, COALESCE((SELECT status FROM f), $2) AS status,
+       COALESCE((SELECT motivo FROM f), NULLIF($3, '')) AS motivo, (SELECT count(*) FROM a)::int AS avisos_atualizados;"""
+
+MARCAR_PARAMS = "={{ [ String($json.fila_id ?? ''), $json.status, $json.motivo || '', $json.resposta || '' ] }}"
+
+JS_SAIDA_PRINCIPAL = r"""// ÚLTIMO nó do principal: devolve o texto da resposta (é o que o chat de teste mostra, pelo
+// "último nó") e o resultado do envio. O envio já aconteceu (ou não) no "Enviar da fila".
+const r = $('Registrar interação').first().json;
+const e = $json;
+return { json: {
+  output: r.output, interacao_id: r.interacao_id, fila_id: r.fila_id ?? null,
+  envio: e.status ?? (e.error ? 'erro_ao_chamar_o_envio' : null), envio_motivo: e.motivo ?? null,
+} };
+"""
+
+# ---- testes do envio (sem WhatsApp: no n8n descartável a Evolution é FALSA)
+JS_CASOS_ENVIO = r"""// Casos do envio pela fila (fase 7, etapa 3). Cada caso vira um item na fila e passa pelo
+// "TF | enviar da fila" de verdade. Os números vêm do ambiente do n8n DESCARTÁVEL (falsos).
+// "espera": 'enviar' (sai, se ENVIO_LIGADO=true), 'erro' (a Evolution falsa responde 500)
+// ou o motivo do bloqueio.
+const dig = s => String(s ?? '').replace(/\D/g, '');
+const can = n => /^55\d{2}[6-9]\d{7}$/.test(n) ? n.slice(0, 4) + '9' + n.slice(4) : n;
+const admin = can(dig($env.ADMIN_NUMBER));
+const lead = String($env.ALLOWED_NUMBERS || '').split(',').map(dig).filter(Boolean).map(can).find(n => n !== admin);
+if (!admin || !lead) throw new Error('preciso de ADMIN_NUMBER e de outro número em ALLOWED_NUMBERS');
+const semNove = n => n.slice(0, 4) + n.slice(5);
+const run = 'ENV' + Date.now();
+const c = (caso, descricao, origem, destino, texto, idade_min, espera) =>
+  ({ json: { caso, descricao, origem, destino, texto: texto ?? `[${run}-${caso}] teste de envio`, idade_min, espera } });
+return [
+  c('E1', 'resposta para número da lista (com o 9)', 'resposta', lead, null, 0, 'enviar'),
+  c('E2', 'resposta para o mesmo número SEM o 9 (sai com o 9)', 'resposta', semNove(lead), null, 0, 'enviar'),
+  c('E3', 'resposta para número fora da lista', 'resposta', '5511960000003', null, 0, 'fora_da_lista'),
+  c('E4', 'resposta vazia (só espaços e quebras de linha)', 'resposta', lead, '  \n ', 0, 'texto_vazio'),
+  c('E5', 'aviso para o admin', 'aviso', admin, null, 0, 'enviar'),
+  c('E6', 'aviso para número da lista que NÃO é o admin', 'aviso', lead, null, 0, 'aviso_so_vai_para_o_admin'),
+  c('E7', 'item criado há 2 horas (antigo)', 'resposta', lead, null, 120, 'antigo'),
+  c('E8', 'destino do chat de teste', 'resposta', 'teste-abc', null, 0, 'destino_invalido'),
+  c('E9', 'destino de grupo', 'resposta', '120363000000000001', null, 0, 'destino_invalido'),
+  c('E11', 'a Evolution responde erro 500 (fica "erro", sem nova tentativa)', 'resposta', lead,
+    `[${run}-E11] [FALHA500] teste de envio`, 0, 'erro'),
+];
+"""
+
+SQL_POR_NA_FILA_TESTE = """INSERT INTO fila_envio (origem, destino, texto, criado_em)
+VALUES ($1, $2, $3, now() - make_interval(mins => $4::int))
+RETURNING id AS fila_id;"""
+
+JS_REPETIR_E1 = r"""// E10: chama o envio de novo com o id do E1, que já foi processado. Não pode sair de novo.
+return [{ json: { fila_id: $('Pôr na fila (teste)').first().json.fila_id } }];
+"""
+
+JS_CONFERIR_ENVIO = r"""// Com ENVIO_LIGADO=true: "enviar" tem de virar enviado. Desligado: tudo bloqueado com envio_desligado.
+// O que de fato chegou à Evolution falsa é conferido pelo script (testes/rodar-testes-envio.sh).
+const ligado = String($env.ENVIO_LIGADO ?? '').trim().toLowerCase() === 'true';
+const casos = $('Casos de envio').all().map(x => x.json);
+const res = $('Enviar da fila').all().map(x => x.json);
+const linhas = casos.map((c, i) => {
+  const r = res[i] ?? {};
+  const motivo = String(r.motivo ?? '');
+  let ok;
+  if (!ligado) ok = r.status === 'bloqueado' && motivo.split(',').includes('envio_desligado') &&
+    (['enviar', 'erro'].includes(c.espera) || motivo.split(',').includes(c.espera));
+  else if (c.espera === 'enviar') ok = r.status === 'enviado' && !motivo;
+  else if (c.espera === 'erro') ok = r.status === 'erro' && motivo.includes('HTTP 500');
+  else ok = r.status === 'bloqueado' && motivo.split(',').includes(c.espera);
+  return { caso: c.caso, descricao: c.descricao, status: r.status, motivo, resultado: ok ? 'PASSOU' : 'FALHOU' };
+});
+const r10 = $('Enviar de novo (E10)').first().json;
+linhas.push({ caso: 'E10', descricao: 'o E1 chamado de novo (já processado): não sai de novo',
+  status: r10.status, motivo: r10.motivo ?? '',
+  resultado: r10.status === 'nada' && !r10.avisos_atualizados ? 'PASSOU' : 'FALHOU' });
+return linhas.map(json => ({ json }));
+"""
 
 # ---- testes da fase 5 (sem IA): ferramentas chamadas direto, com um telefone de teste novo
 JS_CASOS_LEAD = r"""// Casos de atualizar_lead, em SEQUÊNCIA (cada um parte do estado deixado pelo anterior).
@@ -1741,6 +1938,10 @@ main_nodes = [
         "operation": "executeQuery", "query": SQL_LOG,
         "options": {"queryReplacement": LOG_PARAMS, "queryBatching": "independently"}},
         credentials=CRED_PG),
+    # Fase 7, etapa 3: o envio. Chamado SEMPRE (sem item na fila, o envio só responde "nada").
+    # Falha ao chamar não desfaz o registro: segue para a Saída com o erro.
+    call_sub("Enviar da fila", [4520, 160], WF_ENVIAR, NOME_ENVIAR, onError="continueRegularOutput"),
+    code("Saída", [4740, 160], JS_SAIDA_PRINCIPAL),
     node("Nota", "n8n-nodes-base.stickyNote", 1, [-40, -320], {
         "width": 900, "height": 280,
         "content": "## Agente Terra Firme - v1 (fase 5: lead e humano)\n"
@@ -1749,7 +1950,9 @@ main_nodes = [
                    "**Conversar com o agente:** botão *Open chat* (nó *Chat de teste*). Gasta requisições do OpenRouter. "
                    "No chat, `#bot on`, `#bot off` e `#status` valem para a própria conversa.\n"
                    "**Testes S0–S12:** ficam no porteiro; param aqui ANTES da IA (não gastam nada).\n"
-                   "**Nada aqui envia WhatsApp.** Avisos ficam na tabela `avisos` (status simulado). O envio entra na fase 7.\n"
+                   "**Envio (fase 7):** a resposta entra na tabela `fila_envio` (no mesmo comando do registro) e o "
+                   "*TF | enviar da fila* confere de novo (lista, admin, idade, `ENVIO_LIGADO`) antes de enviar. "
+                   "Chat de teste e silêncio não entram na fila. Nenhum nó DESTE workflow fala com a Evolution.\n"
                    "**Imóveis:** catálogo do site (`/api/imoveis.json`), lido nas ferramentas buscar_imoveis e ver_imovel.\n"
                    "Prompt: `prompts/` (ver PROMPT_VERSAO no gerador). Explicação nó a nó: `docs/COMO-FUNCIONA.md`."}),
 ]
@@ -1793,6 +1996,8 @@ main = {
             ("Formatar para WhatsApp", "Registrar interação", 0),
             ("Resposta de erro", "Registrar interação", 0),
             ("Resposta: só texto", "Registrar interação", 0),
+            ("Registrar interação", "Enviar da fila", 0),
+            ("Enviar da fila", "Saída", 0),
         ),
         link_ai("Modelo principal (OpenRouter)", "Agente Terra Firme", "ai_languageModel", 0),
         link_ai("Modelo reserva (OpenRouter)", "Agente Terra Firme", "ai_languageModel", 1),
@@ -1952,21 +2157,95 @@ notificar = {
         gatilho_sub(CAMPOS_AVISO),
         pg("Ler lead", [240, 0], "SELECT * FROM leads WHERE telefone = $1;", "={{ [ $json.telefone ] }}"),
         code("Montar aviso", [460, 0], JS_MONTAR_AVISO),
-        pg("Gravar aviso (simulado)", [680, 0], SQL_GRAVAR_AVISO,
-           "={{ [ $json.telefone, $json.tipo, $json.texto, $json.chave_unica ] }}"),
+        pg("Gravar aviso", [680, 0], SQL_GRAVAR_AVISO,
+           "={{ [ $json.telefone, $json.tipo, $json.texto, $json.chave_unica, $json.destino ] }}"),
+        call_sub("Enviar da fila", [900, 0], WF_ENVIAR, NOME_ENVIAR, onError="continueRegularOutput"),
         node("Nota", "n8n-nodes-base.stickyNote", 1, [0, -260], {
-            "width": 760, "height": 200,
+            "width": 900, "height": 220,
             "content": "## Avisos para o admin\n"
-                       "**Fase 5:** o aviso só é **registrado** na tabela `avisos` (status `simulado`). "
-                       "Não existe nó de envio aqui: nada sai para o WhatsApp.\n"
-                       "**Fase 7:** entra um nó de envio (Evolution) **depois** de *Gravar aviso*, só quando `gravado = true`, "
-                       "que marca o aviso como `enviado`.\n"
+                       "*Gravar aviso* registra na tabela `avisos`. Aviso NOVO de lead do WhatsApp entra também na "
+                       "`fila_envio` (status `pendente`), para o `ADMIN_NUMBER`; lead do chat de teste fica `simulado`.\n"
+                       "*Enviar da fila* confere de novo e só então envia (ou bloqueia, com o motivo). "
+                       "Avisos antigos nunca entram na fila.\n"
                        "`chave_unica` impede aviso repetido do mesmo evento."}),
     ],
     "connections": link(
         ("Chamado por outro workflow", "Ler lead", 0),
         ("Ler lead", "Montar aviso", 0),
-        ("Montar aviso", "Gravar aviso (simulado)", 0),
+        ("Montar aviso", "Gravar aviso", 0),
+        ("Gravar aviso", "Enviar da fila", 0),
+    ),
+}
+
+# ---------------------------------------------------------------- fase 7, etapa 3: enviar da fila
+enviar = {
+    "id": WF_ENVIAR, "name": NOME_ENVIAR, "active": False,
+    "settings": SETTINGS_MAIN, "pinData": {},
+    "nodes": [
+        gatilho_sub([("fila_id", "any")]),
+        pg("Pegar da fila", [240, 0], SQL_PEGAR_DA_FILA, "={{ [ String($json.fila_id ?? '') ] }}",
+           alwaysOutputData=True),
+        code("Segunda conferência", [460, 0], JS_SEGUNDA_CONFERENCIA),
+        if_true("Pode enviar?", [680, 0], "={{ $json.enviar === true }}"),
+        # O ÚNICO nó do projeto que fala com a Evolution. Sem nova tentativa (retryOnFail desligado);
+        # neverError: 4xx/5xx chegam como resposta e viram "erro" no item; falha de rede chega em {error}.
+        node("Evolution: enviar texto", "n8n-nodes-base.httpRequest", 4.2, [900, -100], {
+            "method": "POST", "url": "={{ $json.url_envio }}",
+            "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
+            "sendBody": True, "specifyBody": "json",
+            "jsonBody": "={{ JSON.stringify({ number: $json.numero, text: $json.texto }) }}",
+            "options": {"timeout": 15000,
+                        "response": {"response": {"fullResponse": True, "neverError": True}}}},
+            credentials=CRED_EVO_ENVIO, onError="continueRegularOutput"),
+        code("Resultado do envio", [1120, -100], JS_RESULTADO_ENVIO),
+        pg("Marcar resultado", [1340, 0], SQL_MARCAR_ENVIO, MARCAR_PARAMS),
+        node("Nota", "n8n-nodes-base.stickyNote", 1, [0, -360], {
+            "width": 1000, "height": 240,
+            "content": "## Enviar da fila (fase 7, etapa 3)\n"
+                       "Único workflow que envia pelo WhatsApp. Recebe o id de UM item da `fila_envio`.\n"
+                       "1. *Pegar da fila*: só item `pendente` (vira `conferindo`; o mesmo id nunca sai duas vezes).\n"
+                       "2. *Segunda conferência*: lista (`ALLOWED_NUMBERS`, com e sem o 9), aviso só para o `ADMIN_NUMBER`, "
+                       "texto não vazio, item com menos de `ENVIO_IDADE_MAX_MIN` (5), e a chave `ENVIO_LIGADO=true`.\n"
+                       "3. Passou em tudo: UMA chamada à Evolution, sem nova tentativa.\n"
+                       "4. *Marcar resultado*: `enviado`, `bloqueado` ou `erro`, com o motivo (e o aviso também)."}),
+    ],
+    "connections": link(
+        ("Chamado por outro workflow", "Pegar da fila", 0),
+        ("Pegar da fila", "Segunda conferência", 0),
+        ("Segunda conferência", "Pode enviar?", 0),
+        ("Pode enviar?", "Evolution: enviar texto", 0),
+        ("Pode enviar?", "Marcar resultado", 1),
+        ("Evolution: enviar texto", "Resultado do envio", 0),
+        ("Resultado do envio", "Marcar resultado", 0),
+    ),
+}
+
+testesenvio = {
+    "id": WF_TESTESENVIO, "name": "TF | testes envio", "active": False,
+    "settings": SETTINGS, "pinData": {},
+    "nodes": [
+        node("Rodar testes", "n8n-nodes-base.manualTrigger", 1, [0, 0], {}),
+        code("Casos de envio", [220, 0], JS_CASOS_ENVIO, each=False),
+        pg("Pôr na fila (teste)", [440, 0], SQL_POR_NA_FILA_TESTE,
+           "={{ [ $json.origem, $json.destino, $json.texto, $json.idade_min ] }}"),
+        call_sub("Enviar da fila", [660, 0], WF_ENVIAR, NOME_ENVIAR),
+        code("Repetir o E1", [880, 0], JS_REPETIR_E1, each=False),
+        call_sub("Enviar de novo (E10)", [1100, 0], WF_ENVIAR, NOME_ENVIAR),
+        code("Conferir", [1320, 0], JS_CONFERIR_ENVIO, each=False),
+        node("Nota", "n8n-nodes-base.stickyNote", 1, [0, -260], {
+            "width": 900, "height": 200,
+            "content": "## Testes do envio (E1–E11)\n"
+                       "Põe itens na fila e chama o *TF | enviar da fila* de verdade. **Só no n8n descartável** "
+                       "(testes/rodar-testes-envio.sh), onde a Evolution é falsa e os números são inventados. "
+                       "Não rode no n8n real."}),
+    ],
+    "connections": link(
+        ("Rodar testes", "Casos de envio", 0),
+        ("Casos de envio", "Pôr na fila (teste)", 0),
+        ("Pôr na fila (teste)", "Enviar da fila", 0),
+        ("Enviar da fila", "Repetir o E1", 0),
+        ("Repetir o E1", "Enviar de novo (E10)", 0),
+        ("Enviar de novo (E10)", "Conferir", 0),
     ),
 }
 
@@ -1999,7 +2278,9 @@ for fname, wf in [("porteiro-whatsapp.json", porteiro),
                   ("tool-atualizar-lead.json", atualizar),
                   ("tool-pedir-humano.json", pedir),
                   ("notificar-admin.json", notificar),
-                  ("testes-fase5.json", testes5)]:
+                  ("testes-fase5.json", testes5),
+                  ("enviar-da-fila.json", enviar),
+                  ("testes-envio.json", testesenvio)]:
     with open(os.path.join(OUT, fname), "w", encoding="utf-8", newline="\n") as f:
         json.dump(wf, f, ensure_ascii=False, indent=2)
         f.write("\n")
