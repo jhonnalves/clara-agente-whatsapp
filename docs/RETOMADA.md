@@ -1,13 +1,14 @@
 # Retomada: comece por aqui
 
 > Ao iniciar uma sessão nova, leia **este arquivo** e o **`docs/ROADMAP.md`** antes de qualquer coisa.
-> Última atualização: 28/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12), `N8N_ENCRYPTION_KEY` (19/12) e `EVOLUTION_API_KEY` (19/12). **Fase 7 em andamento:** etapas 1 e 2 feitas (a 2, porteiro, aplicada no n8n real e na Evolution em 20/12); **etapa 3 (envio pela fila) construída e testada em 28/12, ainda NÃO aplicada** no n8n nem no banco real. Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
+> Última atualização: 28/12/2026. **Fase 6 fechada** (reteste curto 5/5 em 13 e 14/12). **Rotação de segredos concluída:** `AGENTE_DB_PASSWORD` (16/12), `N8N_ENCRYPTION_KEY` (19/12) e `EVOLUTION_API_KEY` (19/12). **Fase 7 em andamento:** etapas 1 a 4 feitas: a 2 (porteiro) aplicada em 20/12; a 3 (envio pela fila) construída em 28/12 e **aplicada no real na etapa 4 (28/12)**, junto com a entrada ligada: principal e porteiro **publicados**, webhook da instância `principal` apontando para o porteiro, **`ENVIO_LIGADO=false`** e instância **desconectada** (sem QR Code). Prompt v9.1. **Repositório publicado** no GitHub (seção abaixo). Progresso: 75%.
 
 ## Próximo passo
 
-1. **Fase 7: ligar no WhatsApp** (seção abaixo). A **etapa 3** (envio pela fila) está pronta no repo e testada no
-   descartável ("Etapa 3: como ficou", abaixo). Próximo: **aplicar a etapa 3 junto com a etapa 4**, com OK (lista do
-   que aplicar abaixo).
+1. **Fase 7: ligar no WhatsApp** (seção abaixo). Etapas 3 e 4 aplicadas no real em 28/12 ("Etapa 4: como ficou").
+   Próximo: **etapa 5, QR Code com o envio desligado**, com OK. A partir de agora, ao conectar a instância, as
+   mensagens recebidas pelo número **chegam ao porteiro**: só o número da lista passa; as respostas ficam na fila como
+   "bloqueado: envio_desligado" até a etapa 6.
 2. **Prompt congelado no v9.1** (v9 de 07/12 + os 3 exemplos com códigos reais, 09/12; nenhuma regra
    mudou): os achados que sobraram estão no `ROADMAP.md`, para avaliar na troca de modelo da fase 7 ou
    em baixa prioridade.
@@ -18,8 +19,8 @@
 |---|---|---|
 | 1 | `EVOLUTION_API_KEY` nova e URL da credencial da Evolution | ✅ 19/12 |
 | 2 | Proteções: porteiro, senha no webhook, instância, idade, gravação na Evolution | ✅ 20/12 |
-| 3 | Envio pela fila, com 2ª conferência da lista e a chave `ENVIO_LIGADO` | ✅ 28/12 no repo e no descartável; **não aplicada** no real |
-| 4 | Publicar o principal e depois o porteiro; apontar o webhook para a 5678 com a senha | ⬜ |
+| 3 | Envio pela fila, com 2ª conferência da lista e a chave `ENVIO_LIGADO` | ✅ 28/12 (aplicada no real junto com a etapa 4) |
+| 4 | Publicar o principal e depois o porteiro; apontar o webhook para a 5678 com a senha | ✅ 28/12 |
 | 5 | QR Code, com o envio desligado | ⬜ |
 | 6 | Teste real pelo número pessoal, modelos grátis | ⬜ |
 | 7 | Modelo pago | ⬜ |
@@ -47,7 +48,56 @@
   **uma vez** e para. Ensaiado em cópias sem rede: 6 falhas forçadas, cada uma parou no ponto exato; a aplicação
   sem erro foi até o fim. Testes depois: offline, integrado (porteiro 15/15, S0–S12) e 0 chamadas ao modelo.
 
-## Etapa 3: como ficou (28/12, testada no descartável, NÃO aplicada)
+## Etapa 4: como ficou (28/12, aplicada no real)
+
+**O que foi aplicado**, pelo `scripts/aplicar-etapa4.sh` (sem segredos: lê tudo do `.env` e dos contêineres), nesta ordem:
+1. backup em `~/backups-agente/etapa4-20261228-174127` (pasta 700, conferido com sha256): pasta de dados do n8n,
+   `pg_dump` do banco do agente e do banco da Evolution, pasta de instâncias da Evolution, os dois `.env`, o compose
+   da Evolution e a linha do webhook da instância como estava;
+2. `ENVIO_LIGADO=false` no `.env` e o n8n **recriado** (conferido dentro do contêiner **antes** de qualquer publicação);
+3. `sql/003_fila_envio.sql` no `agente_postgres` (as outras tabelas conferidas iguais, avisos antigos intactos);
+4. credencial "Evolution API (envio)" (`TFevolutionEnv01`, cabeçalho `apikey` = `EVOLUTION_API_KEY`; antes, o script
+   conferiu por hash que ela é igual à chave global da Evolution);
+5. importados `enviar-da-fila`, `notificar-admin` e o principal (o `TFtestesEnvio` **não** foi para o real);
+6. publicados nesta ordem: "TF | enviar da fila" + "notificar admin" (as outras 4 sub-workflows já estavam), depois o
+   principal, por último o porteiro;
+7. webhook da instância `principal` gravado **pela API da Evolution**: `http://host.docker.internal:5678/webhook/terra-firme-whatsapp`,
+   ligado, só `MESSAGES_UPSERT`, com o cabeçalho `x-senha-porteiro` (a senha vai de contêiner a contêiner pelo stdin;
+   conferida no banco da Evolution por hash). Antes, o script conferiu que a Evolution alcança o porteiro (sem senha: 403).
+   O webhook antigo apontava para um n8n antigo na porta 8080 (está no backup).
+- A Evolution **não foi reiniciada**, a instância continua `close` (QR Code não lido) e as contagens (mensagens,
+  contatos, conversas) não mudaram.
+
+**Verificação no real (tudo passou), sem modelo e sem envio:**
+- webhook sem senha e com senha errada: 403;
+- senha certa, número fora da lista: barrado no porteiro, sem execução visível, linhas apagadas do banco do n8n, o
+  principal não foi chamado, banco do agente igual, nenhum rastro da marca nas tabelas e no log;
+- número liberado mandando **`#status`** (comando: caminho sem IA): chegou ao principal, a interação foi registrada
+  como comando e a resposta virou **1 envelope na fila, "bloqueado: envio_desligado"** (`fila_envio.id = 1`, deixado
+  como registro; o lead do admin criado pelo comando foi apagado, como nos testes);
+- execuções desde o início: **0 chamadas ao modelo, 0 chamadas de envio à Evolution**, 0 erros;
+- depois de reiniciar o n8n: os 8 publicados, os 8 workflows iguais aos arquivos testados do repo, os outros
+  workflows e credenciais iguais, todas as credenciais abrem (senha e chave da Evolution batem com o `.env`);
+- logs do n8n e da Evolution sem erro desde o início.
+
+**Ensaio antes do real** (cópia descartável numa rede interna sem internet, `scripts/ensaio-etapa4.sh`: n8n, banco do
+agente e banco da Evolution copiados do real **só lendo**, e um dublê da API da Evolution que só grava o webhook na
+cópia). 10 rodadas:
+- 2 falhas **não planejadas** (erros meus, corrigidos): ajudantes no `/tmp` do n8n somem quando ele é recriado; e
+  `true`/`t` numa comparação. Nas duas, o script restaurou uma vez, conferiu e parou;
+- 7 falhas **forçadas**, uma por fase (backup, env, banco, credencial, workflows, publicar, webhook), com os 5 tipos
+  (erro dentro de `$(...)`, variável inexistente, comando falho, sinal, conferência): todas restauraram **uma vez**,
+  conferiram (dois `.env`, n8n, publicados, banco do agente sem `fila_envio`, Evolution com o webhook antigo, pasta de
+  instâncias) e **pararam**. Na de backup, nada tinha mudado ainda: só religou o n8n e parou;
+- 1 aplicação sem falha: CONCLUIDO, com a mesma verificação do real.
+- Observação: no meio da série, o Claude Code encerrou a tarefa em segundo plano por falta de memória no PC (o WSL tem
+  3,6 GB). A rodada em curso terminou sozinha (restaurou e parou); as seguintes rodaram uma por vez. A cópia do ensaio
+  (que tinha cópias de segredos) foi apagada antes do real.
+
+**Como desfazer, se for preciso** (com OK): o mesmo procedimento da restauração do script, a partir do backup
+acima. Volta o `.env`, a pasta do n8n, o banco do agente (sem a `fila_envio`) e a linha do webhook da Evolution.
+
+## Etapa 3: como ficou (28/12; aplicada no real na etapa 4)
 
 **Mensagens marcadas como lidas (pendência do plano): está DESLIGADO.** Lido direto no banco da Evolution em 28/12, sem
 mudar nada: na instância `principal`, `readMessages=false`, `readStatus=false`, `alwaysOnline=false`,
@@ -108,7 +158,7 @@ mostrar a conversa como lida (comportamento do próprio WhatsApp, não dessa op�
   (antes usava o `agente_postgres` real). Novas checagens: tudo o que veio do WhatsApp ficou bloqueado
   (`envio_desligado`) e nada do chat de teste entrou na fila.
 
-**Para aplicar (junto com a etapa 4, com OK; nada disso foi feito):**
+**Para aplicar (feito em 28/12, na etapa 4: ver acima):**
 1. backup (como na etapa 2);
 2. `sql/003_fila_envio.sql` no `agente_postgres` **antes** de importar os workflows (sem a tabela, o "notificar
    admin" publicado falharia até no chat de teste);
@@ -230,7 +280,8 @@ mudar.
   - as 5 sub-workflows de ferramenta (as duas de imóveis sem o "(FAKE)" no nome desde 09/12):
     `TFtoolBuscarImoveis`, `TFtoolVerImovel`, `TFtoolAtualizarLead`,
     `TFtoolPedirHumano` e `TFnotificarAdmin`;
-  - o fluxo principal continua **despublicado** (só é publicado na fase 7, com OK).
+  - desde 28/12 (etapa 4): também `TFenviarDaFila` ("TF | enviar da fila"), o principal (`TFagenteV1Principal`)
+    e o porteiro (`TFporteiroWhatsapp`). São **8** publicados.
 - **Mudou o `.env`?** `docker restart` não relê o arquivo. É preciso recriar só o n8n (no WSL, na
   raiz):
   `docker compose --env-file .env -f docker/docker-compose.yml -p agente-imobiliaria up -d --no-deps n8n`
@@ -244,8 +295,8 @@ mudar.
    - rode `python n8n/gerar_workflows.py`;
    - importe no container `agente_n8n`.
 2. **Reimportar despublica.**
-   - Depois de importar, republique **só** as sub-workflows de ferramenta (lista acima).
-   - O fluxo principal fica **despublicado**.
+   - Depois de importar, republique o que foi reimportado, na ordem: sub-workflows e "enviar da fila", depois o
+     principal, por último o porteiro (lista acima). Confira `ENVIO_LIGADO` dentro do n8n antes.
    - Na 2.49.8, quem aplica a publicação é o n8n rodando: espere cerca de 15 s.
 3. **Testes que não gastam IA:**
    - offline: `node testes/*.test.js` (prompt, formatador, ferramentas, catálogo, fase 5, modelos, porteiro),
@@ -258,7 +309,7 @@ mudar.
    - A fumaça `testes/fumaca-fase4.sh` **gasta** requisições: rode só com OK do usuário.
 4. **Outras regras:**
    - nada sai para o WhatsApp antes da etapa 6 da fase 7: `ENVIO_LIGADO` só vira `true` com OK do usuário;
-   - não mexer no webhook da instância `principal`;
+   - não mexer no webhook da instância `principal` sem OK (desde 28/12 ele aponta para o porteiro, com a senha);
    - nada de LLM pago (limite de 50 requisições por dia nos modelos `:free`);
    - não exibir segredos do `.env`;
    - a Clara não responde a ninguém além do número pessoal do usuário;
